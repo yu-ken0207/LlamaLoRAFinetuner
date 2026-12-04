@@ -1,0 +1,12 @@
+{
+  "n": 5068,
+  "accuracy": 0.9583662194159431,
+  "invalid_rate": 0.00256511444356744,
+  "task": "classifier",
+  "split": "valid_unseen",
+  "variant": "lora",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": "yu-ken0207/Llama-3.1-8B-ALFWorld-TaskActionClassifier-LoRA",
+  "seconds": 244.9,
+  "adapter_model_sha256": "220a793cfb9f665c52cdc1ccd1dd130f7314919953988ea3bbe16ded771baefb"
+}

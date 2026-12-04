@@ -8,9 +8,13 @@ data_process/alfworld/ contains code from ALFWorld
 (https://github.com/alfworld/alfworld), Copyright (c) 2020 Mohit Shridhar
 and others, licensed under the MIT License (see data_process/alfworld/LICENSE).
 
-The LoRA adapter weights and tokenizer files in the outputs_* folders are
-derived from Meta Llama 3.1 and are distributed under the Llama 3.1 Community
-License (see LICENSE-LLAMA-3.1) and its Acceptable Use Policy
+eval/data/ and the predictions in eval/results/ contain text from ALFRED /
+ALFWorld (MIT License).
+
+The LoRA adapters trained with this code (published on Hugging Face as
+yu-ken0207/Llama-3.1-8B-ALFWorld-*-LoRA) are derived from Meta Llama 3.1
+and are distributed under the Llama 3.1 Community License
+(see LICENSE-LLAMA-3.1) and its Acceptable Use Policy
 (see USE_POLICY-LLAMA-3.1.md).
 
 Llama 3.1 is licensed under the Llama 3.1 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.

@@ -1,0 +1,12 @@
+{
+  "n": 1612,
+  "normalized_match": 0.652605459057072,
+  "strict_match": 0.3858560794044665,
+  "task": "planner",
+  "split": "valid_unseen",
+  "variant": "lora",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": "yu-ken0207/Llama-3.1-8B-ALFWorld-SubTaskPlanner-LoRA",
+  "seconds": 107.8,
+  "adapter_model_sha256": "3ae5b37f4ab4da77ec0735dbcc77dbc5e9497ce0e52906508dd6bbe1ac5d43a6"
+}

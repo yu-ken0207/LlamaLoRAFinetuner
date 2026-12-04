@@ -1,0 +1,12 @@
+{
+  "n": 820,
+  "rougeL_f1": 0.2106341316612857,
+  "step_count_match": 0.0024390243902439024,
+  "parsed_as_list": 0.0,
+  "task": "decomposer",
+  "split": "valid_seen",
+  "variant": "base",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": null,
+  "seconds": 1126.8
+}

@@ -1,0 +1,11 @@
+{
+  "n": 5068,
+  "accuracy": 0.0,
+  "invalid_rate": 1.0,
+  "task": "classifier",
+  "split": "valid_unseen",
+  "variant": "base",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": null,
+  "seconds": 343.7
+}

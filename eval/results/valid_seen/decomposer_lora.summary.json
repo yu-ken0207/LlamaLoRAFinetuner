@@ -1,0 +1,13 @@
+{
+  "n": 820,
+  "rougeL_f1": 0.5519130724899308,
+  "step_count_match": 0.5536585365853659,
+  "parsed_as_list": 0.975609756097561,
+  "task": "decomposer",
+  "split": "valid_seen",
+  "variant": "lora",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": "yu-ken0207/Llama-3.1-8B-ALFWorld-TaskDecomposer-LoRA",
+  "seconds": 767.7,
+  "adapter_model_sha256": "7a61d72b6d57229b2d4dfc35a053e39999a887b38648b9ee9aadadd67d38e188"
+}
