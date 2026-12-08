@@ -1,7 +1,10 @@
 """Evaluate one agent before and after fine-tuning on a held-out ALFWorld split.
 
-Before = the base model without LoRA; after = the same base model with the agent's
-LoRA adapter. Both get the exact prompt used in training (main.py) and greedy decoding.
+Variants, all with greedy decoding:
+- base: the base model without LoRA, given the exact prompt used in training (main.py)
+- prompted: the same base model with its chat template, the answer format and a few training
+  examples spelled out (see prompted.py) -- what you could get without fine-tuning
+- lora: the base model with the agent's LoRA adapter, given the training prompt
 Runs with transformers + peft (no Unsloth needed).
 
 Usage:
@@ -20,6 +23,8 @@ import torch
 from peft import PeftModel
 from rouge_score import rouge_scorer
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from prompted import prompted_prompts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE_MODEL = "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit"
@@ -82,6 +87,7 @@ def first_line(text):
 
 
 def clean_label(s):
+    s = re.sub(r"^(class|command)\s*:\s*", "", s.strip(), flags=re.I)
     return s.strip().strip("`'\"").rstrip(".").strip()
 
 
@@ -140,10 +146,11 @@ def summarize(task, scored):
 
 
 @torch.inference_mode()
-def generate(model, tok, prompts, max_new_tokens, batch_size):
+def generate(model, tok, prompts, max_new_tokens, batch_size, add_special_tokens=True):
     outs = []
     for i in range(0, len(prompts), batch_size):
-        enc = tok(prompts[i:i + batch_size], return_tensors="pt", padding=True).to(model.device)
+        enc = tok(prompts[i:i + batch_size], return_tensors="pt", padding=True,
+                  add_special_tokens=add_special_tokens).to(model.device)
         gen = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False,
                              temperature=None, top_p=None,
                              eos_token_id=tok.eos_token_id, pad_token_id=tok.pad_token_id)
@@ -159,7 +166,7 @@ def main():
     ap.add_argument("--split", choices=["valid_seen", "valid_unseen"], required=True)
     ap.add_argument("--data", default=os.path.join(ROOT, "eval", "data"))
     ap.add_argument("--out", default=os.path.join(ROOT, "eval", "results"))
-    ap.add_argument("--variants", default="base,lora")
+    ap.add_argument("--variants", default="base,prompted,lora")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--adapter", help="local folder or Hub id; defaults to the agent's Hub repo")
@@ -187,12 +194,18 @@ def main():
     os.makedirs(os.path.join(args.out, args.split), exist_ok=True)
 
     for variant in args.variants.split(","):
+        if variant != "lora" and isinstance(model, PeftModel):
+            raise SystemExit("list base and prompted before lora in --variants")
         if variant == "lora" and not isinstance(model, PeftModel):
             model = PeftModel.from_pretrained(model, adapter)
         model.eval()
         t0 = time.time()
         print(f"[{args.task}/{args.split}/{variant}] {len(rows)} examples", flush=True)
-        texts = generate(model, tok, prompts, cfg["max_new_tokens"], args.batch_size)
+        if variant == "prompted":
+            chat = prompted_prompts(args.task, tok, [r[cfg["input_key"]] for r in rows])
+            texts = generate(model, tok, chat, cfg["max_new_tokens"], args.batch_size, add_special_tokens=False)
+        else:
+            texts = generate(model, tok, prompts, cfg["max_new_tokens"], args.batch_size)
         scored = [score(args.task, r, t) for r, t in zip(rows, texts)]
         summary = summarize(args.task, scored)
         summary.update({"task": args.task, "split": args.split, "variant": variant,

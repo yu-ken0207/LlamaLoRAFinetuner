@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run every agent on both held-out splits, before (base) and after (lora) fine-tuning,
-# then write eval/RESULTS.md.
+# Run every agent on both held-out splits: base model with the training prompt, base model
+# prompted with format and examples, and with the LoRA adapter; then write eval/RESULTS.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=${PYTHON:-python}

@@ -1,0 +1,11 @@
+{
+  "n": 1612,
+  "normalized_match": 0.5700992555831266,
+  "strict_match": 0.3194789081885856,
+  "task": "planner",
+  "split": "valid_unseen",
+  "variant": "prompted",
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapter": null,
+  "seconds": 1342.5
+}

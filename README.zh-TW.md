@@ -4,19 +4,56 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
+用 LoRA 微調 Llama 3.1 8B Instruct，做出三個居家機器人任務的小型規劃 Agent（資料來自 ALFRED／ALFWorld）：把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作。每個只看過約 800 筆訓練資料。在訓練沒看過的房間裡，三個都贏過同一個底模，就算給底模寫明答案格式、附上範例也一樣；不過兩個單行任務贏得不多。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
+  <img alt="ALFWorld valid_unseen 的長條圖。TaskActionClassifier 準確率：底模用訓練提示詞 0.0%、有提示的底模 94.2%、LoRA 95.8%。SubTaskPlanner 指令吻合：0.0%、57.0%、65.3%。TaskDecomposer ROUGE-L F1：0.207、0.421、0.528。" src="docs/eval-light.png">
+</picture>
+
 **Built with Llama**：放在 Hugging Face 的三個 LoRA 權重由 Meta Llama 3.1 微調而來，授權見最下方。
 
-## 概述
+## 結果
 
-可以重複使用的 Llama 3.1 8B Instruct LoRA 微調流程（4-bit、Unsloth）：指定 Hugging Face 資料集的輸入和輸出欄位就能載入，用指令模板訓練、推論，再推送到 Hugging Face Hub。我用它訓練了三個居家機器人任務的小型規劃 Agent（資料來自 ALFWorld）：任務拆解、步驟轉指令、動作分類。三個 LoRA 權重放在 Hugging Face，微調前後的評估在下面。
+ALFWorld `valid_unseen`（4 個訓練時沒出現過的房間），每列最好的數字用粗體。
 
-## 功能特點
+| Agent | 指標 | 底模，用訓練提示詞 | 底模，有提示（附範例） | 加 LoRA |
+|---|---|---:|---:|---:|
+| TaskActionClassifier（n = 5068） | 準確率 | 0.0% | 94.2% | **95.8%** |
+| SubTaskPlanner（n = 1612） | 指令吻合（不比物件編號） | 0.0% | 57.0% | **65.3%** |
+| | 完全吻合（連編號） | 0.0% | 31.9% | **38.6%** |
+| TaskDecomposer（n = 821） | ROUGE-L F1（取 3 位標註者中最高的） | 0.207 | 0.421 | **0.528** |
+| | 步驟數跟標註一樣 | 0.4% | 24.2% | **58.3%** |
 
-* **LoRA 微調**：比完整微調需要的資源少
-* **資料集格式彈性**：指定輸入和輸出欄位的名稱，就能用不同格式的資料集
-* **指令模板**：訓練和推論用同一套指令模板
-* **推論**：4-bit 量化加 FP16，省記憶體也比較快
-* **Hugging Face Hub**：儲存模型並分享
+`valid_seen`（訓練看過的房間、不同任務）的高低順序一樣：準確率 93.8% → 97.1%、指令吻合 51.6% → 55.2%、ROUGE-L 0.436 → 0.552（有提示的底模 → LoRA）。完整表格在 [`eval/RESULTS.md`](eval/RESULTS.md)。
+
+從這些數字看得出來：
+
+* **從 0% 跳上來的大部分，靠的是告訴模型要答什麼，不是微調。** 給底模類別清單或指令格式、再附幾個範例，就已經有 94.2% 和 57.0%。
+* **LoRA 還是有量得出來的進步**：在 `valid_unseen`，準確率多 1.6 個百分點、指令吻合多 8.3 個百分點、ROUGE-L 多 0.107。同一條軌跡的幾筆資料彼此相關，所以用整條軌跡重抽樣，95% 信賴區間分別是 +0.8～+2.4 個百分點、+5.0～+11.6 個百分點、+0.098～+0.116。唯一看不出差別的是 `valid_seen` 的 SubTaskPlanner：多 3.7 個百分點，區間 −0.8～+8.3。
+* **TaskDecomposer 進步最多。** LoRA 版拆任務的方式比較像標註者：步驟數跟標註一樣的比例是 58.3%，有提示的底模只有 24.2%。
+
+評估方式：
+
+* **資料**：訓練只用了 ALFRED 的 `train`。兩份評估資料都用跟 `data_process/` 一樣的規則整理。
+* **底模，用訓練提示詞**：4-bit 的 Llama 3.1 8B Instruct 不加 LoRA，提示詞跟訓練時一字不差。這份提示詞沒寫有哪些類別、指令長什麼樣子，底模會改寫或解釋輸入，所以兩個單行任務都是 0%。
+* **底模，有提示**：同一個模型，用它自己的對話模板，系統提示寫明答案格式（8 個類別；ALFWorld 的指令格式，以及訓練資料裡出現過的物件和容器名稱；或 Python 清單），再附固定的訓練資料範例：分類 16 個、規劃 16 個、拆解 3 個。見 [`eval/prompted.py`](eval/prompted.py)。
+* **加 LoRA**：加上權重，用訓練時的提示詞。
+* 三種都用貪婪解碼。
+* **SubTaskPlanner 的正確答案**跟訓練時一樣，由 ALFWorld 的規劃器產生。`desk 2` 的編號光看描述猜不出來，所以主要指標不比編號。ALFWorld 0.4 把指令寫成 `move X to Y`，這裡改回訓練資料的寫法 `put X in/on Y`。規劃器在 91 條（`valid_unseen`）和 69 條（`valid_seen`）軌跡上給不出指令，這些跳過不算，跟訓練時的做法一樣。
+
+要注意的地方：
+
+* 這些是逐步跟標準答案比的分數，看不出三個 Agent 串起來在 ALFWorld 裡能不能把任務做完。
+* LoRA 版 SubTaskPlanner 在 `valid_unseen` 剩下的錯誤裡，約 85% 動詞對了、但物件或容器的名稱錯了，例如答 `use lamp 1`、正解是 `use desklamp 1`。LoRA 和有提示的底模都是 `valid_unseen` 比 `valid_seen` 高，看起來是兩份資料本身的差異、不是微調造成的，沒有再細查。
+* ROUGE-L 只看用字跟人寫的步驟重疊多少，不檢查這些步驟在環境裡做不做得到。
+* 提示詞再改好一點，差距可能還會縮小。這裡的有提示底模是一個合理的寫法，沒有去試很多種提示詞。
+
+程式、資料和每一筆預測都在 [`eval/`](eval/)。重跑的方法（要先 `pip install rouge-score==0.1.2`；重新產生資料還要裝 `alfworld`）：
+
+```bash
+bash eval/run_all.sh
+```
 
 ## 模型
 
@@ -28,85 +65,7 @@
 
 三個都是 [unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit](https://huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit) 的 LoRA 權重（r=16，加在 q/k/v/o）。每個只訓練 100 步、每步 8 筆，大約只看過 ALFRED `train` 裡的 800 筆。
 
-## 評估：微調前後比較
-
-| Agent | 指標 | valid_unseen：底模 → LoRA | valid_seen：底模 → LoRA |
-|---|---|---:|---:|
-| TaskActionClassifier（n = 5068 / 5570） | 準確率 | 0.0% → **95.8%** | 0.0% → **97.1%** |
-| SubTaskPlanner（n = 1612 / 2058） | 指令吻合（不比物件編號） | 0.0% → **65.3%** | 0.0% → **55.2%** |
-| | 完全吻合（連編號） | 0.0% → 38.6% | 0.0% → 35.9% |
-| TaskDecomposer（n = 821 / 820） | ROUGE-L F1（取 3 位標註者中最高的） | 0.207 → **0.528** | 0.211 → **0.552** |
-| | 步驟數跟標註一樣 | 0.4% → 58.3% | 0.2% → 55.4% |
-
-評估方式：
-
-* **資料**：訓練只用了 ALFRED 的 `train`。`valid_unseen` 的 4 個房間沒在 `train` 出現過；`valid_seen` 的房間在 `train` 出現過，但任務不同。兩份都用跟 `data_process/` 一樣的規則整理。
-* **底模**：同一個 4-bit Llama 3.1 8B Instruct，不加 LoRA。兩邊用的提示詞都跟訓練時一字不差，用貪婪解碼。
-* **SubTaskPlanner 的正確答案**跟訓練時一樣，由 ALFWorld 的規劃器產生。`desk 2` 的編號光看描述猜不出來，所以主要指標不比編號。ALFWorld 0.4 把指令寫成 `move X to Y`，這裡改回訓練資料的寫法 `put X in/on Y`。規劃器在 91 條（`valid_unseen`）和 69 條（`valid_seen`）軌跡上給不出指令，這些跳過不算，跟訓練時的做法一樣。
-
-要注意的地方：
-
-* 底模在兩個單行任務都是 0%，因為指令裡沒寫有哪些類別、指令長什麼樣子，底模會改寫或解釋輸入。這是「用訓練時的提示詞」的成績，不是底模在最好提示詞下的成績。
-* SubTaskPlanner 在 `valid_unseen` 剩下的錯誤裡，約 85% 動詞對了、但物件或容器的名稱錯了，例如答 `use lamp 1`、正解是 `use desklamp 1`。它在 `valid_unseen` 的分數比 `valid_seen` 高，原因還沒查。
-* ROUGE-L 只看用字跟人寫的步驟重疊多少，不檢查這些步驟在環境裡做不做得到。
-
-程式、資料、每一筆預測和完整表格都在 [`eval/`](eval/)。重跑的方法（要先 `pip install rouge-score==0.1.2`；重新產生資料還要裝 `alfworld`）：
-
-```bash
-bash eval/run_all.sh
-```
-
-## 安裝與設定
-
-### 需要準備
-
-* Python 3.11+（實測 3.12）
-* NVIDIA 顯示卡（CUDA）
-* Conda（可選，用 venv 也可以）
-
-### 安裝
-
-1. 下載這個 repo：
-   ```bash
-   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
-   cd LlamaLoRAFinetuner
-   ```
-2. 建立虛擬環境：
-   ```bash
-   conda env create -f environment.yml
-   conda activate LlamaLoRAFinetuner
-   ```
-3. 依顯示卡的 CUDA 版本安裝 torch（其他 CUDA 版本的指令見 [PyTorch 官網](https://pytorch.org/get-started/locally/)），例如 CUDA 13.0：
-   ```bash
-   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
-   ```
-4. 安裝其他套件：
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-## 使用方法
-
-### 訓練模型
-
-用自己的資料集訓練 Llama 模型（這個例子是把現代漢語翻成文言文）：
-
-```bash
-python main.py \
-  --model_name "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit" \
-  --dataset_name "AISPIN/shiji-70liezhuan" \
-  --instruction "將現代漢語翻譯成文言文。" \
-  --input_key "input" \
-  --output_key "output" \
-  --local_path "outputs" \
-  --hub_path "your-hf-username/test-model" \
-  --token "your_hf_token" \
-  --task_name "translation_task"
-```
-
-repo 附的三個 Agent 是用 `training_script.txt` 裡的指令訓練的。
-
-### 推論
+## 使用權重
 
 用 transformers 和 peft 從 Hugging Face 載入權重（不需要 Unsloth）。提示詞要跟 `main.py` 的訓練模板一字不差：
 
@@ -140,6 +99,56 @@ print(tokenizer.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_token
 
 指令是中文，因為訓練時用中文指令搭配 ALFWorld 的英文輸入；每個 Agent 的指令在 `training_script.txt`。`inference_test_TextStreamer.py` 和 `inference_test_apply_chat_template.py` 是較早用 Unsloth 寫的測試程式，提示詞跟訓練模板不同（縮排 4 個空白，或用 Llama 的對話模板），回答可能跟評估結果不一樣。
 
+## 訓練自己的權重
+
+`main.py` 是可以重複使用的流程：指定 Hugging Face 資料集和它的輸入、輸出欄位，就會用指令模板訓練 LoRA 權重（4-bit、Unsloth），存下來，也可以推送到 Hugging Face Hub。
+
+### 需要準備
+
+* Python 3.11+（實測 3.12）
+* NVIDIA 顯示卡（CUDA）
+* Conda（可選，用 venv 也可以）
+
+### 安裝
+
+1. 下載這個 repo：
+   ```bash
+   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
+   cd LlamaLoRAFinetuner
+   ```
+2. 建立虛擬環境：
+   ```bash
+   conda env create -f environment.yml
+   conda activate LlamaLoRAFinetuner
+   ```
+3. 依顯示卡的 CUDA 版本安裝 torch（其他 CUDA 版本的指令見 [PyTorch 官網](https://pytorch.org/get-started/locally/)），例如 CUDA 13.0：
+   ```bash
+   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+   ```
+4. 安裝其他套件：
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+### 訓練
+
+這個例子是把現代漢語翻成文言文：
+
+```bash
+python main.py \
+  --model_name "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit" \
+  --dataset_name "AISPIN/shiji-70liezhuan" \
+  --instruction "將現代漢語翻譯成文言文。" \
+  --input_key "input" \
+  --output_key "output" \
+  --local_path "outputs" \
+  --hub_path "your-hf-username/test-model" \
+  --token "your_hf_token" \
+  --task_name "translation_task"
+```
+
+三個 Agent 是用 `training_script.txt` 裡的指令訓練的。
+
 ### 推送到 Hugging Face Hub
 
 把訓練好的模型存下來並推送到 Hugging Face Hub：
@@ -159,7 +168,8 @@ llama.save_model(local_path="outputs", hub_path="your-hf-username/test-model", t
 * **`inference_test_TextStreamer.py`**、**`inference_test_apply_chat_template.py`**：測試推論的程式（兩種提示寫法）
 * **`training_script.txt`**：三個 Agent 的訓練指令與資料範例。
 * **`data_process/`**：從 ALFWorld 資料整理出訓練資料的程式，以及整理好的 jsonl。
-* **`eval/`**：在 ALFWorld 驗證集上的微調前後評估（程式、資料、每筆預測、結果）。
+* **`eval/`**：在 ALFWorld 驗證集上的評估（程式、資料、每筆預測、結果）。
+* **`docs/`**：結果圖，由 `eval/make_chart.py` 產生（要裝 matplotlib）。
 
 ## 實測環境
 
@@ -175,23 +185,6 @@ x86 電腦照同樣步驟、把 torch 換成自己 CUDA 版本的安裝指令即
 `data_process/` 的整理程式另外需要 ALFWorld 的環境，見 [ALFWorld](https://github.com/alfworld/alfworld) 的安裝說明。
 
 三個權重是 2025 年 1 月用 torch 2.5.1、transformers 4.47.1、unsloth 2024.12 訓練的，當時完整的套件清單在 git 歷史裡。
-
-## 貢獻指南
-
-1. Fork 這個 repo。
-2. 建立新的功能分支：
-   ```bash
-   git checkout -b feature/new-feature
-   ```
-3. commit 你的修改：
-   ```bash
-   git commit -m "Add new feature"
-   ```
-4. 推送到分支：
-   ```bash
-   git push origin feature/new-feature
-   ```
-5. 開啟 Pull Request。
 
 ## License
 

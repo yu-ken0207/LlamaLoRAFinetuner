@@ -4,26 +4,56 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
-A reusable pipeline for LoRA fine-tuning Llama 3.1 8B Instruct (4-bit, with Unsloth): load a Hugging Face dataset by naming its input and output fields, train with an instruction template, run inference, and push the result to the Hugging Face Hub. Used to train three small planning agents for household robot tasks from ALFRED / ALFWorld data: task decomposition, step-to-command planning, and action classification. The three LoRA adapters are on Hugging Face, with a before/after evaluation below.
+LoRA fine-tuning of Llama 3.1 8B Instruct for three small planning agents for household robot tasks (ALFRED / ALFWorld): breaking a task into steps, turning a step into a command, and classifying a step's action. Each adapter saw about 800 training examples. In rooms never seen in training, all three beat the same base model, also when the base model is given the answer format and worked examples, though on the one-line tasks the margin is small.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
+  <img alt="Bar charts for ALFWorld valid_unseen. TaskActionClassifier accuracy: base with training prompt 0.0%, prompted base 94.2%, LoRA 95.8%. SubTaskPlanner command match: 0.0%, 57.0%, 65.3%. TaskDecomposer ROUGE-L F1: 0.207, 0.421, 0.528." src="docs/eval-light.png">
+</picture>
 
 **Built with Llama**: the three LoRA adapters on Hugging Face are fine-tuned from Meta Llama 3.1. See the license section at the bottom.
 
-## Overview
+## Results
 
-The pipeline covers training, fine-tuning, and inference:
+ALFWorld `valid_unseen` (4 rooms that never appear in training). Best value per row in bold.
 
-1. **Training**: efficient fine-tuning of Llama with LoRA (low-rank adaptation)
-2. **Datasets**: load and preprocess datasets with configurable input and output fields
-3. **Inference**: generate predictions with the same prompt template used in training
-4. **Hugging Face integration**: save the model and push it to the Hugging Face Hub
+| Agent | Metric | Base, training prompt | Base, prompted (few-shot) | With LoRA |
+|---|---|---:|---:|---:|
+| TaskActionClassifier (n = 5068) | Accuracy | 0.0% | 94.2% | **95.8%** |
+| SubTaskPlanner (n = 1612) | Command match, ignoring instance numbers | 0.0% | 57.0% | **65.3%** |
+| | Exact match, including numbers | 0.0% | 31.9% | **38.6%** |
+| TaskDecomposer (n = 821) | ROUGE-L F1 (best of the 3 human annotations) | 0.207 | 0.421 | **0.528** |
+| | Same number of steps as the annotation | 0.4% | 24.2% | **58.3%** |
 
-## Features
+`valid_seen` (rooms from training, different tasks) shows the same order: 93.8% → 97.1% accuracy, 51.6% → 55.2% command match, ROUGE-L 0.436 → 0.552 (prompted base → LoRA). Full tables: [`eval/RESULTS.md`](eval/RESULTS.md).
 
-* **LoRA fine-tuning**: lower resource needs
-* **Flexible datasets**: name the input and output fields to fit different formats
-* **Instruction tuning**: an instruction-following template for training and inference
-* **Fast inference**: 4-bit quantization and FP16
-* **Hugging Face Hub**: save and share models
+What this shows:
+
+* **Most of the jump from 0% comes from telling the model what to answer**, not from fine-tuning. With the class list or command format and a few examples, the base model already gets 94.2% and 57.0%.
+* **LoRA still adds a measurable gain**: +1.6 points accuracy, +8.3 points command match, and +0.107 ROUGE-L on `valid_unseen`. Resampling whole trajectories (rows from one trajectory are correlated), the 95% intervals are +0.8 to +2.4 points, +5.0 to +11.6 points, and +0.098 to +0.116. The one gain that is not clear is SubTaskPlanner on `valid_seen`: +3.7 points, with an interval of −0.8 to +8.3.
+* **The decomposer gains the most.** The LoRA version splits a task the way the annotators did: it matches their number of steps 58.3% of the time, against 24.2% for the prompted base.
+
+How it was measured:
+
+* **Data**: training used only the ALFRED `train` split. Both evaluation splits are built with the same extraction rules as `data_process/`.
+* **Base, training prompt**: the 4-bit Llama 3.1 8B Instruct without the adapter, given the exact prompt used in training. That prompt never lists the allowed classes or the command format, so the base model rewrites or explains the input and scores 0% on the one-line tasks.
+* **Base, prompted**: the same model with its own chat template, a system prompt that states the answer format (the 8 classes; the ALFWorld command forms and the object and receptacle names from training; or a Python list), and fixed worked examples from the training data: 16 for the classifier, 16 for the planner, 3 for the decomposer. See [`eval/prompted.py`](eval/prompted.py).
+* **With LoRA**: the adapter, given the training prompt.
+* All three use greedy decoding.
+* **SubTaskPlanner targets** come from the ALFWorld expert planner, as in training. The number in `desk 2` can't be known from the description alone, so the main metric ignores instance numbers. ALFWorld 0.4 writes `move X to Y`; the targets were converted back to `put X in/on Y`, the wording in the training data. The planner gave no commands for 91 (`valid_unseen`) and 69 (`valid_seen`) trajectories, which were skipped, as in training.
+
+What the numbers don't show:
+
+* These are per-step scores against reference answers. They don't show whether the agents complete tasks in ALFWorld when chained together.
+* About 85% of the LoRA SubTaskPlanner errors on `valid_unseen` have the right verb but the wrong object or receptacle name, for example `use lamp 1` instead of `use desklamp 1`. Both the LoRA and the prompted base score higher on `valid_unseen` than on `valid_seen`, so this looks like a property of the splits rather than of the fine-tuning; I haven't looked further.
+* ROUGE-L only measures word overlap with how a person described the steps. It doesn't check whether the steps would work in the environment.
+* A better prompt could narrow the gap further. The prompted baseline is one reasonable attempt, not a search over prompts.
+
+Scripts, data and every prediction are in [`eval/`](eval/). To rerun (needs `pip install rouge-score==0.1.2`; rebuilding the data also needs `alfworld`):
+
+```bash
+bash eval/run_all.sh
+```
 
 ## Models
 
@@ -35,85 +65,7 @@ The pipeline covers training, fine-tuning, and inference:
 
 All three are LoRA adapters (r=16 on q/k/v/o) for [unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit](https://huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit). Each was trained for 100 steps with batch size 8, so it saw about 800 examples from the ALFRED `train` split.
 
-## Evaluation: before and after fine-tuning
-
-| Agent | Metric | valid_unseen: base → LoRA | valid_seen: base → LoRA |
-|---|---|---:|---:|
-| TaskActionClassifier (n = 5068 / 5570) | Accuracy | 0.0% → **95.8%** | 0.0% → **97.1%** |
-| SubTaskPlanner (n = 1612 / 2058) | Command match, ignoring instance numbers | 0.0% → **65.3%** | 0.0% → **55.2%** |
-| | Exact match, including numbers | 0.0% → 38.6% | 0.0% → 35.9% |
-| TaskDecomposer (n = 821 / 820) | ROUGE-L F1 (best of the 3 human annotations) | 0.207 → **0.528** | 0.211 → **0.552** |
-| | Same number of steps as the annotation | 0.4% → 58.3% | 0.2% → 55.4% |
-
-How it was measured:
-
-* **Data**: training used only the ALFRED `train` split. `valid_unseen` is in 4 rooms that never appear in `train`; `valid_seen` uses rooms from `train` with different tasks. Both are built with the same extraction rules as `data_process/`.
-* **Base**: the same 4-bit Llama 3.1 8B Instruct without the adapter. Both get the exact prompt used in training and greedy decoding.
-* **SubTaskPlanner targets** come from the ALFWorld expert planner, as in training. The number in `desk 2` can't be known from the description alone, so the main metric ignores instance numbers. ALFWorld 0.4 writes `move X to Y`; the targets were converted back to `put X in/on Y`, the wording in the training data. The planner gave no commands for 91 (`valid_unseen`) and 69 (`valid_seen`) trajectories, which were skipped, as in training.
-
-What the numbers don't show:
-
-* The base model scores 0% on both one-line tasks because the instruction doesn't list the allowed classes or the command format. It rewrites or explains the input instead. This measures the base model with the training prompt, not its best possible prompt.
-* About 85% of the remaining SubTaskPlanner errors on `valid_unseen` have the right verb but the wrong object or receptacle name, for example `use lamp 1` instead of `use desklamp 1`. It scores higher on `valid_unseen` than on `valid_seen`; I haven't looked into why.
-* ROUGE-L only measures word overlap with how a person described the steps. It doesn't check whether the steps would work in the environment.
-
-Scripts, data, every prediction, and the full table are in [`eval/`](eval/). To rerun (needs `pip install rouge-score==0.1.2`; rebuilding the data also needs `alfworld`):
-
-```bash
-bash eval/run_all.sh
-```
-
-## Installation
-
-### Prerequisites
-
-* Python 3.11+ (tested with 3.12)
-* An NVIDIA GPU (CUDA)
-* Conda (optional; venv also works)
-
-### Steps
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
-   cd LlamaLoRAFinetuner
-   ```
-2. Create the environment:
-   ```bash
-   conda env create -f environment.yml
-   conda activate LlamaLoRAFinetuner
-   ```
-3. Install torch for your GPU's CUDA version (commands for other versions are on the [PyTorch website](https://pytorch.org/get-started/locally/)). For CUDA 13.0:
-   ```bash
-   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
-   ```
-4. Install the other dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-## Usage
-
-### Train
-
-Train on your own dataset (this example translates modern Chinese into Classical Chinese):
-
-```bash
-python main.py \
-  --model_name "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit" \
-  --dataset_name "AISPIN/shiji-70liezhuan" \
-  --instruction "將現代漢語翻譯成文言文。" \
-  --input_key "input" \
-  --output_key "output" \
-  --local_path "outputs" \
-  --hub_path "your-hf-username/test-model" \
-  --token "your_hf_token" \
-  --task_name "translation_task"
-```
-
-The commands used to train the three included agents are in `training_script.txt`.
-
-### Inference
+## Use an adapter
 
 Load an adapter from Hugging Face with transformers and peft (Unsloth isn't needed). The prompt must be the training template from `main.py`, character for character:
 
@@ -147,6 +99,56 @@ print(tokenizer.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_token
 
 The instructions are in Chinese because the agents were trained with Chinese instructions and English ALFWorld inputs; the instruction for each agent is in `training_script.txt`. `inference_test_TextStreamer.py` and `inference_test_apply_chat_template.py` are older test scripts that use Unsloth. Their prompts differ from the training template (4-space indentation, or Llama's chat template), so their answers can differ from the evaluation.
 
+## Train your own adapter
+
+`main.py` is a reusable pipeline: name a Hugging Face dataset and its input and output fields, and it trains a LoRA adapter with an instruction template (4-bit, Unsloth), then saves it and can push it to the Hugging Face Hub.
+
+### Prerequisites
+
+* Python 3.11+ (tested with 3.12)
+* An NVIDIA GPU (CUDA)
+* Conda (optional; venv also works)
+
+### Installation
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
+   cd LlamaLoRAFinetuner
+   ```
+2. Create the environment:
+   ```bash
+   conda env create -f environment.yml
+   conda activate LlamaLoRAFinetuner
+   ```
+3. Install torch for your GPU's CUDA version (commands for other versions are on the [PyTorch website](https://pytorch.org/get-started/locally/)). For CUDA 13.0:
+   ```bash
+   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+   ```
+4. Install the other dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+### Train
+
+This example translates modern Chinese into Classical Chinese:
+
+```bash
+python main.py \
+  --model_name "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit" \
+  --dataset_name "AISPIN/shiji-70liezhuan" \
+  --instruction "將現代漢語翻譯成文言文。" \
+  --input_key "input" \
+  --output_key "output" \
+  --local_path "outputs" \
+  --hub_path "your-hf-username/test-model" \
+  --token "your_hf_token" \
+  --task_name "translation_task"
+```
+
+The commands used to train the three agents are in `training_script.txt`.
+
 ### Push to the Hugging Face Hub
 
 ```python
@@ -164,7 +166,8 @@ llama.save_model(local_path="outputs", hub_path="your-hf-username/test-model", t
 * **`inference_test_TextStreamer.py`**, **`inference_test_apply_chat_template.py`**: inference test scripts (two prompt styles)
 * **`training_script.txt`**: training commands and data samples for the three agents
 * **`data_process/`**: scripts that build the training data from ALFWorld, plus the resulting jsonl files
-* **`eval/`**: before/after evaluation on the ALFWorld validation splits (scripts, data, predictions, results)
+* **`eval/`**: evaluation on the ALFWorld validation splits (scripts, data, predictions, results)
+* **`docs/`**: the results chart, drawn by `eval/make_chart.py` (needs matplotlib)
 
 ## Tested environment
 
@@ -180,23 +183,6 @@ Remaining known vulnerabilities: unsloth currently supports only datasets versio
 The scripts in `data_process/` also need an ALFWorld environment; see the [ALFWorld](https://github.com/alfworld/alfworld) installation guide.
 
 The three adapters were trained in January 2025 with torch 2.5.1, transformers 4.47.1, and unsloth 2024.12. The full package list from that time is in the git history.
-
-## Contributing
-
-1. Fork this repository.
-2. Create a feature branch:
-   ```bash
-   git checkout -b feature/new-feature
-   ```
-3. Commit your changes:
-   ```bash
-   git commit -m "Add new feature"
-   ```
-4. Push the branch:
-   ```bash
-   git push origin feature/new-feature
-   ```
-5. Open a pull request.
 
 ## License
 
