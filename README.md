@@ -4,7 +4,7 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
-LoRA fine-tuning of Llama 3.1 8B Instruct for three small planning agents for household robot tasks (ALFRED / ALFWorld): breaking a task into steps, turning a step into a command, and classifying a step's action. Each adapter saw about 800 training examples. In rooms never seen in training, all three beat the same base model, also when the base model is given the answer format and worked examples, though on the one-line tasks the margin is small.
+LoRA fine-tuning of Llama 3.1 8B Instruct for three small planning agents for household robot tasks (ALFRED / ALFWorld): breaking a task into steps, turning a step into a command, and classifying a step's action. Each adapter saw about 800 training examples. In rooms never seen in training, all three beat the same base model, also when the base model is given the answer format and worked examples, though on the one-line tasks the margin is small. Chained together in the ALFWorld game without seeing it, they finish few tasks: 9.7% with LoRA against 1.5% for the prompted base, at best.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
@@ -44,7 +44,7 @@ How it was measured:
 
 What the numbers don't show:
 
-* These are per-step scores against reference answers. They don't show whether the agents complete tasks in ALFWorld when chained together.
+* The scores above are per step, against reference answers. How the agents do when chained together in the game is in the next section.
 * About 85% of the LoRA SubTaskPlanner errors on `valid_unseen` have the right verb but the wrong object or receptacle name, for example `use lamp 1` instead of `use desklamp 1`. Both the LoRA and the prompted base score higher on `valid_unseen` than on `valid_seen`, so this looks like a property of the splits rather than of the fine-tuning; I haven't looked further.
 * ROUGE-L only measures word overlap with how a person described the steps. It doesn't check whether the steps would work in the environment.
 * A better prompt could narrow the gap further. The prompted baseline is one reasonable attempt, not a search over prompts.
@@ -53,6 +53,34 @@ Scripts, data and every prediction are in [`eval/`](eval/). To rerun (needs `pip
 
 ```bash
 bash eval/run_all.sh
+```
+
+### Chained together in the ALFWorld game
+
+The standard ALFWorld evaluation games: 134 in `valid_unseen`, 140 in `valid_seen`. For each game, TaskDecomposer splits the first human task description (for example "Put a clean mug on the desk.") into steps, SubTaskPlanner turns each step into one command, and the command is run in the game. A task counts as finished when the game says so. TaskActionClassifier isn't used, because nothing in this loop needs its label.
+
+| Split | Metric | Base, prompted (few-shot) | With LoRA | Paired test (McNemar) |
+|---|---|---:|---:|---|
+| `valid_unseen` | Tasks finished, commands as written | 1/134 (0.7%) | **6/134 (4.5%)** | p = 0.125 |
+| | Tasks finished, unaccepted commands mapped to the closest accepted one | 2/134 (1.5%) | **13/134 (9.7%)** | p = 0.003 |
+| | Commands the game accepted as written | 42.0% | **48.3%** | |
+| `valid_seen` | Tasks finished, commands as written | 1/140 (0.7%) | **3/140 (2.1%)** | p = 0.625 |
+| | Tasks finished, unaccepted commands mapped to the closest accepted one | 7/140 (5.0%) | **17/140 (12.1%)** | p = 0.013 |
+| | Commands the game accepted as written | 38.5% | **48.7%** | |
+
+* **Both pipelines finish very few tasks.** Neither agent sees the game: the commands depend only on the task text, so the pipeline has to guess where things are and which instance number they have (`mug 1` or `mug 2`, `countertop 1` or `drawer 3`). Agents that do well in ALFWorld read the game's replies and search; these two were never trained to.
+* **LoRA finishes more tasks when unaccepted commands are mapped** (13 against 2, and 17 against 7; p = 0.003 and 0.013). With commands as written, the difference is too small to tell apart (6 against 1, 3 against 1).
+* **Some wins are luck.** All 6 `valid_unseen` wins with commands as written are kitchen tasks where the object happened to be `… 1` on `countertop 1`, the planner's usual guess.
+* **Mapping** replaces a command the game doesn't accept at that moment with the most similar accepted one (`difflib` string similarity), a common practice in ALFWorld papers. It also turns wrong guesses into other actions, such as picking up the laptop instead of the alarm clock.
+* `put X in/on Y` is rewritten to ALFWorld 0.4's `move X to Y`. "Go to" the place the agent already stands at is skipped and counted as accepted, because ALFWorld doesn't list it.
+* The base model with the training prompt isn't included: it produces no usable steps or commands (see the table above).
+
+To rerun (needs `pip install alfworld` and the ALFWorld data in `~/data/alfworld/json_2.1.1`):
+
+```bash
+python eval/closed_loop.py --split valid_unseen
+python eval/closed_loop.py --split valid_seen
+python eval/make_table.py
 ```
 
 ## Models
@@ -180,7 +208,7 @@ On x86, follow the same steps with the torch install command for your CUDA versi
 
 Remaining known vulnerabilities: unsloth currently supports only datasets versions before 5.0. datasets 4.8.5 and the fsspec version it pins each have one known vulnerability (in folder-based dataset builders and in Kerchunk reference files). This project uses neither. They will be fixed by upgrading once unsloth supports datasets 5.
 
-The scripts in `data_process/` also need an ALFWorld environment; see the [ALFWorld](https://github.com/alfworld/alfworld) installation guide.
+The scripts in `data_process/` also need an ALFWorld environment; see the [ALFWorld](https://github.com/alfworld/alfworld) installation guide. On Linux ARM64, `pip install alfworld` fails while building TextWorld, because its `setup.sh` downloads Inform 7 binaries that exist only for x86. ALFWorld's games don't need Inform 7: download the TextWorld source, let `setup.sh` skip the two missing archives, and install it with `pip install ".[pddl]"` before `alfworld` (tested with TextWorld 1.8.0 and alfworld 0.4.2).
 
 The three adapters were trained in January 2025 with torch 2.5.1, transformers 4.47.1, and unsloth 2024.12. The full package list from that time is in the git history.
 

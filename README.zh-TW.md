@@ -4,7 +4,7 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
-用 LoRA 微調 Llama 3.1 8B Instruct，做出三個居家機器人任務的小型規劃 Agent（資料來自 ALFRED／ALFWorld）：把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作。每個只看過約 800 筆訓練資料。在訓練沒看過的房間裡，三個都贏過同一個底模，就算給底模寫明答案格式、附上範例也一樣；不過兩個單行任務贏得不多。
+用 LoRA 微調 Llama 3.1 8B Instruct，做出三個居家機器人任務的小型規劃 Agent（資料來自 ALFRED／ALFWorld）：把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作。每個只看過約 800 筆訓練資料。在訓練沒看過的房間裡，三個都贏過同一個底模，就算給底模寫明答案格式、附上範例也一樣；不過兩個單行任務贏得不多。串起來在 ALFWorld 遊戲裡做任務時，因為它們看不到遊戲畫面，能做完的很少：LoRA 最多 9.7%，有提示的底模最多 1.5%。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
@@ -44,7 +44,7 @@ ALFWorld `valid_unseen`（4 個訓練時沒出現過的房間），每列最好�
 
 要注意的地方：
 
-* 這些是逐步跟標準答案比的分數，看不出三個 Agent 串起來在 ALFWorld 裡能不能把任務做完。
+* 上面是逐步跟標準答案比的分數。串起來在遊戲裡做任務的結果見下一段。
 * LoRA 版 SubTaskPlanner 在 `valid_unseen` 剩下的錯誤裡，約 85% 動詞對了、但物件或容器的名稱錯了，例如答 `use lamp 1`、正解是 `use desklamp 1`。LoRA 和有提示的底模都是 `valid_unseen` 比 `valid_seen` 高，看起來是兩份資料本身的差異、不是微調造成的，沒有再細查。
 * ROUGE-L 只看用字跟人寫的步驟重疊多少，不檢查這些步驟在環境裡做不做得到。
 * 提示詞再改好一點，差距可能還會縮小。這裡的有提示底模是一個合理的寫法，沒有去試很多種提示詞。
@@ -53,6 +53,34 @@ ALFWorld `valid_unseen`（4 個訓練時沒出現過的房間），每列最好�
 
 ```bash
 bash eval/run_all.sh
+```
+
+### 串起來在 ALFWorld 遊戲裡做任務
+
+用 ALFWorld 標準評估的遊戲：`valid_unseen` 134 場、`valid_seen` 140 場。每一場先由 TaskDecomposer 把第 1 位標註者寫的任務描述（例如「Put a clean mug on the desk.」）拆成步驟，再由 SubTaskPlanner 把每一步轉成一條指令，送進遊戲執行。遊戲判定完成才算做完。這個流程用不到 TaskActionClassifier 的結果，所以沒放進來。
+
+| 資料 | 指標 | 底模，有提示（附範例） | 加 LoRA | 成對檢定（McNemar） |
+|---|---|---:|---:|---|
+| `valid_unseen` | 做完的任務，指令照原樣送 | 1/134（0.7%） | **6/134（4.5%）** | p = 0.125 |
+| | 做完的任務，不被接受的指令換成最接近的合法指令 | 2/134（1.5%） | **13/134（9.7%）** | p = 0.003 |
+| | 遊戲直接接受的指令比例 | 42.0% | **48.3%** | |
+| `valid_seen` | 做完的任務，指令照原樣送 | 1/140（0.7%） | **3/140（2.1%）** | p = 0.625 |
+| | 做完的任務，不被接受的指令換成最接近的合法指令 | 7/140（5.0%） | **17/140（12.1%）** | p = 0.013 |
+| | 遊戲直接接受的指令比例 | 38.5% | **48.7%** | |
+
+* **兩種都很少做得完。** 兩個 Agent 都看不到遊戲的回應，指令只根據任務描述產生，所以東西放在哪、編號是幾號（`mug 1` 還是 `mug 2`、`countertop 1` 還是 `drawer 3`）都只能用猜的。在 ALFWorld 表現好的 Agent 會讀遊戲的回應、到處找；這兩個沒有被訓練成這樣。
+* **換成合法指令後，LoRA 做完的比較多**（13 比 2、17 比 7，p = 0.003 和 0.013）。指令照原樣送的話差距太小，分不出來（6 比 1、3 比 1）。
+* **有些是猜中的。** `valid_unseen` 照原樣送做完的 6 場都是廚房任務，東西剛好是放在 `countertop 1` 上的 `… 1`，也就是規劃器最常猜的位置。
+* **換成合法指令**：遊戲當下不接受的指令，換成接受的指令裡字面最接近的一條（`difflib` 字串相似度），這是 ALFWorld 論文常見的做法。它也會把猜錯的指令換成別的動作，例如本來要拿鬧鐘，結果拿了筆電。
+* `put X in/on Y` 會改成 ALFWorld 0.4 的 `move X to Y`。要「go to」的地方就是目前所在位置時，ALFWorld 不把它列為合法指令，這一步就跳過、算作接受。
+* 沒有放「底模，用訓練提示詞」：它產生不出可用的步驟或指令（見上表）。
+
+重跑的方法（要先 `pip install alfworld`，ALFWorld 資料放在 `~/data/alfworld/json_2.1.1`）：
+
+```bash
+python eval/closed_loop.py --split valid_unseen
+python eval/closed_loop.py --split valid_seen
+python eval/make_table.py
 ```
 
 ## 模型
@@ -182,7 +210,7 @@ x86 電腦照同樣步驟、把 torch 換成自己 CUDA 版本的安裝指令即
 
 已知還剩的漏洞：unsloth 目前只支援 datasets 5.0 以前的版本，datasets 4.8.5 與它限定版本的 fsspec 各有一個已知漏洞，分別出在「資料夾型資料集」與「Kerchunk 參考檔」，這個專案都沒有用到；等 unsloth 支援 datasets 5 再升級。
 
-`data_process/` 的整理程式另外需要 ALFWorld 的環境，見 [ALFWorld](https://github.com/alfworld/alfworld) 的安裝說明。
+`data_process/` 的整理程式另外需要 ALFWorld 的環境，見 [ALFWorld](https://github.com/alfworld/alfworld) 的安裝說明。Linux ARM64 上 `pip install alfworld` 會在建置 TextWorld 時失敗，因為它的 `setup.sh` 會下載只有 x86 版的 Inform 7 執行檔。ALFWorld 的遊戲用不到 Inform 7：下載 TextWorld 原始碼，讓 `setup.sh` 跳過找不到的兩個壓縮檔，先用 `pip install ".[pddl]"` 裝好再裝 `alfworld`（實測 TextWorld 1.8.0、alfworld 0.4.2）。
 
 三個權重是 2025 年 1 月用 torch 2.5.1、transformers 4.47.1、unsloth 2024.12 訓練的，當時完整的套件清單在 git 歷史裡。
 
