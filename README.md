@@ -4,16 +4,99 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
-LoRA fine-tuning of Llama 3.1 8B Instruct for three small planning agents for household robot tasks (ALFRED / ALFWorld): breaking a task into steps, turning a step into a command, and classifying a step's action. Each adapter saw about 800 training examples. In rooms never seen in training, all three beat the same base model, also when the base model is given the answer format and worked examples, though on the one-line tasks the margin is small. Chained together in the ALFWorld game without seeing it, they finish few tasks: 9.7% with LoRA against 1.5% for the prompted base, at best. A fourth adapter, InteractivePlanner, reads the game's replies before every command and finishes 72.4% of the tasks in unseen rooms, against 11.2% for the prompted base.
+LoRA fine-tuning of Llama 3.1 8B Instruct for household robot tasks in ALFWorld, a text game built on the ALFRED dataset. The main result: **InteractivePlanner**, an 8B LoRA adapter that reads the game's replies before every command, finishes **72.4%** of the tasks in rooms never seen in training, against 11.2% for the same base model given a prompt and worked examples. Training a 7–8B Llama on ALFWorld expert games is an established approach ([related work](#related-work)); this repo is a small, reproducible version: one LoRA adapter, 30 minutes of training on one GPU, and every game's commands published. It also has three earlier one-step agents (breaking a task into steps, turning a step into a command, classifying a step's action), each trained on about 800 examples.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
-  <img alt="Bar charts for ALFWorld valid_unseen. TaskActionClassifier accuracy: base with training prompt 0.0%, prompted base 94.2%, LoRA 95.8%. SubTaskPlanner command match: 0.0%, 57.0%, 65.3%. TaskDecomposer ROUGE-L F1: 0.207, 0.421, 0.528." src="docs/eval-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/game-dark.png">
+  <img alt="Tasks finished in ALFWorld valid_unseen, 134 games. This repo: InteractivePlanner (LoRA), reads the game, 72.4%; base model prompted, reads the game, 11.2%; first agents chained without seeing the game, 9.7%. Published, different setups: ETO with Llama-2-7B 72.4%, ReAct with PaLM-540B 71.0%, SFT with Llama-2-7B 67.2%, BUTLER 37.0%." src="docs/game-light.png">
 </picture>
 
 **Built with Llama**: the four LoRA adapters on Hugging Face are fine-tuned from Meta Llama 3.1. See the license section at the bottom.
 
 ## Results
+
+### A planner that reads the game
+
+![Replay of a recorded valid_unseen game: the task is to put the salt shaker in the cabinet beside the fridge. The plan says the salt shaker is on the counter, but it isn't; InteractivePlanner checks the toaster, four stove burners, the sink and two shelves, finds it on shelf 2 and puts it in cabinet 1, in 11 commands.](docs/replay.gif)
+
+A replay of one recorded `valid_unseen` game (drawn by `eval/make_replay.py` from the published results). The plan says the salt shaker is on the counter; it isn't, so the agent searches until it finds it on a shelf.
+
+The first three agents, chained together in the game, finish at most 9.7% of the tasks, mostly because the planner never sees the game ([details below](#chained-together-in-the-alfworld-game)). InteractivePlanner is a new SubTaskPlanner trained to choose each command after reading the game. Before every command it gets:
+
+* the task;
+* the plan from TaskDecomposer;
+* the room description;
+* its last 6 commands with the game's replies;
+* the commands the game accepts at that moment.
+
+It plays until the game reports the task done or 50 commands have been sent (ALFWorld's usual limit). The games, task descriptions and TaskDecomposer are the same as in [Chained together in the ALFWorld game](#chained-together-in-the-alfworld-game).
+
+| | Base, prompted (few-shot) | With LoRA | With LoRA, no plan |
+|---|---:|---:|---:|
+| Tasks finished, `valid_unseen` (134 games) | 15 (11.2%) | **97 (72.4%)** | 92 (68.7%) |
+| Tasks finished, `valid_seen` (140 games) | 12 (8.6%) | **108 (77.1%)** | 94 (67.1%) |
+| Commands the game accepted (`valid_unseen` / `valid_seen`) | 17.8% / 23.2% | 97.7% / 97.2% | 98.0% / 96.1% |
+
+What these numbers show:
+
+* **Reading the game makes the difference.**
+  * With the same TaskDecomposer, `valid_unseen` success goes from 9.7% (the first agents chained without seeing the game, with mapping) to 72.4%.
+  * Against the prompted base model, which gets the same input, LoRA alone finished 84 games and the base alone 2 (McNemar p < 1e-20); on `valid_seen` it is 96 against 0.
+  * The prompted base often answers with a command that isn't on the list (only 18–23% are accepted), so most of its games run to the 50-command limit.
+* **The plan helps only in rooms seen in training.** With "(none)" in place of the plan, `valid_seen` drops from 108 to 94 games (p = 0.013). On `valid_unseen` it goes from 97 to 92 (p = 0.47), too close to tell apart.
+* **Published results on the same games** use different setups; see [Related work](#related-work).
+* **The checkpoint was chosen before the evaluation runs.** Training saved a checkpoint every 440 steps. Each was played on 50 train games set aside from the training data: 46%, 46%, 64% and 62% finished. The best one (step 1320) was then run once on the two splits.
+* **Every unfinished game used up all 50 commands.** The harder task types finish less often: `pick_two_obj_and_place` reaches 64.7% on `valid_unseen` and 66.7% on `valid_seen`. Per-task-type numbers are in [`eval/RESULTS.md`](eval/RESULTS.md).
+
+How it was trained:
+
+* **Data**: ALFWorld's hand-coded expert played train-split games and only the games it finished were kept.
+  * Unlike the PDDL planner behind SubTaskPlanner's data, this expert doesn't know where things are: it visits places and opens containers until it finds the object.
+  * It played 1566 games: a random 1000, plus every pick-two task, minus 50 dev games. It finished 917 of them, which gave 14,076 examples, one per command.
+  * The expert finishes only 185 of 801 pick-two games, so that task type has less data.
+  * The task text and plan for each game are one of its human annotations, picked at random. At evaluation time the plan comes from TaskDecomposer instead.
+  * `look` stays in the history but is never a target answer; `help` is dropped.
+  * Script: [`interactive/build_data.py`](interactive/build_data.py). Data: [yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps](https://huggingface.co/datasets/yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps).
+* **Training**:
+  * `main.py` with `--completion_only_loss` (the loss covers only the command), one epoch (1760 steps, batch size 8), with the same LoRA settings as the other adapters.
+  * It took 30 minutes on one NVIDIA RTX PRO 6000 Blackwell (x86). The command is in `training_script.txt`.
+* **Base, prompted**: the same input, the model's chat template, a system prompt that describes the game and asks for one command copied from the list, and 2 worked examples from the training data. The plan comes from the prompted TaskDecomposer.
+* All variants use greedy decoding.
+
+To rerun (needs `pip install alfworld` and the ALFWorld data in `~/data/alfworld/json_2.1.1`):
+
+```bash
+python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
+# train with the InteractivePlanner command in training_script.txt, then pick a checkpoint:
+python interactive/evaluate.py --dev --variants lora --adapter <checkpoint folder>
+python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+python interactive/evaluate.py --split valid_seen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+python eval/make_table.py
+```
+
+### Related work
+
+All numbers below are on the same 134 `valid_unseen` games.
+
+* **Fine-tuning a 7B Llama on ALFWorld expert games is not new.**
+  * [ETO](https://arxiv.org/abs/2403.02502) (Song et al., ACL 2024) reports 67.2% for Llama-2-7B-Chat fine-tuned on expert trajectories, and 72.4% after its exploration-based training.
+  * [AgentTuning](https://arxiv.org/abs/2310.12823) (Zeng et al., 2023) also trains Llama 2 on ALFWorld trajectories, together with other agent tasks.
+* **Prompting and earlier agents**: the [ReAct paper](https://arxiv.org/abs/2210.03629) reports 71% for ReAct with PaLM-540B (best of 6 prompts) and 37% for BUTLER (best of 8), an agent trained in ALFWorld.
+* **These are not like-for-like comparisons.**
+  * ETO and ReAct write each action themselves after a short reasoning step ("Thought: … Action: …"). ETO's prompt describes the 9 command forms, and an invalid action only gets the reply "Nothing happened".
+  * InteractivePlanner copies one command from the list the game gives at each turn. That is easier, so the same 72.4% as ETO doesn't mean the same ability.
+* **What this repo adds** is small and practical:
+  * a LoRA adapter that trains in 30 minutes on one GPU;
+  * a prompted baseline that gets the same input;
+  * a check of whether the plan helps;
+  * every game's commands, published.
+
+### Scores per step for the first three agents
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
+  <img alt="Bar charts for ALFWorld valid_unseen. TaskActionClassifier accuracy: base with training prompt 0.0%, prompted base 94.2%, LoRA 95.8%. SubTaskPlanner command match: 0.0%, 57.0%, 65.3%. TaskDecomposer ROUGE-L F1: 0.207, 0.421, 0.528." src="docs/eval-light.png">
+</picture>
 
 ALFWorld `valid_unseen` (4 rooms that never appear in training). Best value per row in bold.
 
@@ -68,7 +151,7 @@ The standard ALFWorld evaluation games: 134 in `valid_unseen`, 140 in `valid_see
 | | Tasks finished, unaccepted commands mapped to the closest accepted one | 7/140 (5.0%) | **17/140 (12.1%)** | p = 0.013 |
 | | Commands the game accepted as written | 38.5% | **48.7%** | |
 
-* **Both pipelines finish very few tasks.** Neither agent sees the game: the commands depend only on the task text, so the pipeline has to guess where things are and which instance number they have (`mug 1` or `mug 2`, `countertop 1` or `drawer 3`). Agents that do well in ALFWorld read the game's replies and search; these two were never trained to (the next section trains a planner that does). For scale, on the same 134 `valid_unseen` games the [ReAct paper](https://arxiv.org/abs/2210.03629) reports 37% for BUTLER, an agent trained in ALFWorld (best of 8 runs), and 71% for ReAct prompting PaLM-540B (best of 6 prompts). Both see the game's reply after every command, and ReAct uses a much larger model, so these numbers show what reading the game makes possible, not a like-for-like comparison.
+* **Both pipelines finish very few tasks.** Neither agent sees the game: the commands depend only on the task text, so the pipeline has to guess where things are and which instance number they have (`mug 1` or `mug 2`, `countertop 1` or `drawer 3`). Agents that do well in ALFWorld read the game's replies and search; these two were never trained to ([InteractivePlanner](#a-planner-that-reads-the-game) does). For scale, on the same 134 `valid_unseen` games the [ReAct paper](https://arxiv.org/abs/2210.03629) reports 37% for BUTLER, an agent trained in ALFWorld (best of 8 runs), and 71% for ReAct prompting PaLM-540B (best of 6 prompts). Both see the game's reply after every command, and ReAct uses a much larger model, so these numbers show what reading the game makes possible, not a like-for-like comparison.
 * **LoRA finishes more tasks when unaccepted commands are mapped** (13 against 2, and 17 against 7; p = 0.003 and 0.013). With commands as written, the difference is too small to tell apart (6 against 1, 3 against 1).
 * **Some wins are luck.** All 6 `valid_unseen` wins with commands as written are kitchen tasks where the object happened to be `… 1` on `countertop 1`, the planner's usual guess.
 * **Mapping** replaces a command the game doesn't accept at that moment with the most similar accepted one (`difflib` string similarity), a common practice in ALFWorld papers. It also turns wrong guesses into other actions, such as picking up the laptop instead of the alarm clock.
@@ -80,64 +163,6 @@ To rerun (needs `pip install alfworld` and the ALFWorld data in `~/data/alfworld
 ```bash
 python eval/closed_loop.py --split valid_unseen
 python eval/closed_loop.py --split valid_seen
-python eval/make_table.py
-```
-
-### A planner that reads the game
-
-The pipeline above fails mostly because the planner never sees the game. InteractivePlanner is a new SubTaskPlanner trained to choose each command after reading the game. Before every command it gets:
-
-* the task;
-* the plan from TaskDecomposer;
-* the room description;
-* its last 6 commands with the game's replies;
-* the commands the game accepts at that moment.
-
-It plays until the game reports the task done or 50 commands have been sent (ALFWorld's usual limit). The games, task descriptions and TaskDecomposer are the same as in the section above.
-
-| | Base, prompted (few-shot) | With LoRA | With LoRA, no plan |
-|---|---:|---:|---:|
-| Tasks finished, `valid_unseen` (134 games) | 15 (11.2%) | **97 (72.4%)** | 92 (68.7%) |
-| Tasks finished, `valid_seen` (140 games) | 12 (8.6%) | **108 (77.1%)** | 94 (67.1%) |
-| Commands the game accepted (`valid_unseen` / `valid_seen`) | 17.8% / 23.2% | 97.7% / 97.2% | 98.0% / 96.1% |
-
-What these numbers show:
-
-* **Reading the game makes the difference.**
-  * With the same TaskDecomposer, `valid_unseen` success goes from 9.7% (the pipeline above, with mapping) to 72.4%.
-  * Against the prompted base model, which gets the same input, LoRA alone finished 84 games and the base alone 2 (McNemar p < 1e-20); on `valid_seen` it is 96 against 0.
-  * The prompted base often answers with a command that isn't on the list (only 18–23% are accepted), so most of its games run to the 50-command limit.
-* **The plan helps only in rooms seen in training.** With "(none)" in place of the plan, `valid_seen` drops from 108 to 94 games (p = 0.013). On `valid_unseen` it goes from 97 to 92 (p = 0.47), too close to tell apart.
-* **For scale**: on the same 134 `valid_unseen` games, the [ReAct paper](https://arxiv.org/abs/2210.03629) reports 71% for ReAct with PaLM-540B (best of 6 prompts) and 37% for BUTLER (best of 8). This is not a like-for-like comparison:
-  * InteractivePlanner sees the list of accepted commands at every turn, and was trained on ALFWorld games played by an expert.
-  * ReAct gets neither: it has two example games in its prompt and writes commands freely.
-  * So these numbers don't show that this 8B adapter is better than ReAct.
-* **The checkpoint was chosen before the evaluation runs.** Training saved a checkpoint every 440 steps. Each was played on 50 train games set aside from the training data: 46%, 46%, 64% and 62% finished. The best one (step 1320) was then run once on the two splits.
-* **Every unfinished game used up all 50 commands.** The harder task types finish less often: `pick_two_obj_and_place` reaches 64.7% on `valid_unseen` and 66.7% on `valid_seen`. Per-task-type numbers are in [`eval/RESULTS.md`](eval/RESULTS.md).
-
-How it was trained:
-
-* **Data**: ALFWorld's hand-coded expert played train-split games and only the games it finished were kept.
-  * Unlike the PDDL planner behind SubTaskPlanner's data, this expert doesn't know where things are: it visits places and opens containers until it finds the object.
-  * It played 1566 games: a random 1000, plus every pick-two task, minus 50 dev games. It finished 917 of them, which gave 14,076 examples, one per command.
-  * The expert finishes only 185 of 801 pick-two games, so that task type has less data.
-  * The task text and plan for each game are one of its human annotations, picked at random. At evaluation time the plan comes from TaskDecomposer instead.
-  * `look` stays in the history but is never a target answer; `help` is dropped.
-  * Script: [`interactive/build_data.py`](interactive/build_data.py). Data: [yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps](https://huggingface.co/datasets/yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps).
-* **Training**:
-  * `main.py` with `--completion_only_loss` (the loss covers only the command), one epoch (1760 steps, batch size 8), with the same LoRA settings as the other adapters.
-  * It took 30 minutes on one NVIDIA RTX PRO 6000 Blackwell (x86). The command is in `training_script.txt`.
-* **Base, prompted**: the same input, the model's chat template, a system prompt that describes the game and asks for one command copied from the list, and 2 worked examples from the training data. The plan comes from the prompted TaskDecomposer.
-* All variants use greedy decoding.
-
-To rerun (needs `alfworld` and its data, as above):
-
-```bash
-python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
-# train with the InteractivePlanner command in training_script.txt, then pick a checkpoint:
-python interactive/evaluate.py --dev --variants lora --adapter <checkpoint folder>
-python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
-python interactive/evaluate.py --split valid_seen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
 python eval/make_table.py
 ```
 
@@ -261,7 +286,7 @@ llama.save_model(local_path="outputs", hub_path="your-hf-username/test-model", t
 * **`data_process/`**: scripts that build the training data from ALFWorld, plus the resulting jsonl files
 * **`eval/`**: evaluation on the ALFWorld validation splits (scripts, data, predictions, results)
 * **`interactive/`**: InteractivePlanner's training data builder (`build_data.py`) and game evaluation (`evaluate.py`)
-* **`docs/`**: the results chart, drawn by `eval/make_chart.py` (needs matplotlib)
+* **`docs/`**: the two charts, drawn by `eval/make_chart.py` (needs matplotlib), and the game replay, drawn by `eval/make_replay.py` (needs Pillow)
 
 ## Tested environment
 
