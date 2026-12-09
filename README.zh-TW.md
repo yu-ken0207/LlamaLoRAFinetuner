@@ -4,14 +4,14 @@
 
 [![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
 
-用 LoRA 微調 Llama 3.1 8B Instruct，做出三個居家機器人任務的小型規劃 Agent（資料來自 ALFRED／ALFWorld）：把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作。每個只看過約 800 筆訓練資料。在訓練沒看過的房間裡，三個都贏過同一個底模，就算給底模寫明答案格式、附上範例也一樣；不過兩個單行任務贏得不多。串起來在 ALFWorld 遊戲裡做任務時，因為它們看不到遊戲畫面，能做完的很少：LoRA 最多 9.7%，有提示的底模最多 1.5%。
+用 LoRA 微調 Llama 3.1 8B Instruct，做出三個居家機器人任務的小型規劃 Agent（資料來自 ALFRED／ALFWorld）：把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作。每個只看過約 800 筆訓練資料。在訓練沒看過的房間裡，三個都贏過同一個底模，就算給底模寫明答案格式、附上範例也一樣；不過兩個單行任務贏得不多。串起來在 ALFWorld 遊戲裡做任務時，因為它們看不到遊戲畫面，能做完的很少：LoRA 最多 9.7%，有提示的底模最多 1.5%。第四個權重 InteractivePlanner 每送一條指令前會先看遊戲的回應，在沒看過的房間做完 72.4% 的任務，有提示的底模是 11.2%。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eval-dark.png">
   <img alt="ALFWorld valid_unseen 的長條圖。TaskActionClassifier 準確率：底模用訓練提示詞 0.0%、有提示的底模 94.2%、LoRA 95.8%。SubTaskPlanner 指令吻合：0.0%、57.0%、65.3%。TaskDecomposer ROUGE-L F1：0.207、0.421、0.528。" src="docs/eval-light.png">
 </picture>
 
-**Built with Llama**：放在 Hugging Face 的三個 LoRA 權重由 Meta Llama 3.1 微調而來，授權見最下方。
+**Built with Llama**：放在 Hugging Face 的四個 LoRA 權重由 Meta Llama 3.1 微調而來，授權見最下方。
 
 ## 結果
 
@@ -68,7 +68,7 @@ bash eval/run_all.sh
 | | 做完的任務，不被接受的指令換成最接近的合法指令 | 7/140（5.0%） | **17/140（12.1%）** | p = 0.013 |
 | | 遊戲直接接受的指令比例 | 38.5% | **48.7%** | |
 
-* **兩種都很少做得完。** 兩個 Agent 都看不到遊戲的回應，指令只根據任務描述產生，所以東西放在哪、編號是幾號（`mug 1` 還是 `mug 2`、`countertop 1` 還是 `drawer 3`）都只能用猜的。在 ALFWorld 表現好的 Agent 會讀遊戲的回應、到處找；這兩個沒有被訓練成這樣。對照一下：同樣這 134 場 `valid_unseen`，[ReAct 論文](https://arxiv.org/abs/2210.03629)列出 BUTLER（在 ALFWorld 裡訓練的 Agent，8 次取最好）是 37%，ReAct 用 PaLM-540B 加提示詞（6 種提示詞取最好）是 71%。這兩個每送一條指令都會看到遊戲的回應，ReAct 用的模型也大很多，所以這些數字是說明「看得到遊戲」能做到多少，不是條件相同的比較。
+* **兩種都很少做得完。** 兩個 Agent 都看不到遊戲的回應，指令只根據任務描述產生，所以東西放在哪、編號是幾號（`mug 1` 還是 `mug 2`、`countertop 1` 還是 `drawer 3`）都只能用猜的。在 ALFWorld 表現好的 Agent 會讀遊戲的回應、到處找；這兩個沒有被訓練成這樣（下一段就是訓練一個會這樣做的規劃器）。對照一下：同樣這 134 場 `valid_unseen`，[ReAct 論文](https://arxiv.org/abs/2210.03629)列出 BUTLER（在 ALFWorld 裡訓練的 Agent，8 次取最好）是 37%，ReAct 用 PaLM-540B 加提示詞（6 種提示詞取最好）是 71%。這兩個每送一條指令都會看到遊戲的回應，ReAct 用的模型也大很多，所以這些數字是說明「看得到遊戲」能做到多少，不是條件相同的比較。
 * **換成合法指令後，LoRA 做完的比較多**（13 比 2、17 比 7，p = 0.003 和 0.013）。指令照原樣送的話差距太小，分不出來（6 比 1、3 比 1）。
 * **有些是猜中的。** `valid_unseen` 照原樣送做完的 6 場都是廚房任務，東西剛好是放在 `countertop 1` 上的 `… 1`，也就是規劃器最常猜的位置。
 * **換成合法指令**：遊戲當下不接受的指令，換成接受的指令裡字面最接近的一條（`difflib` 字串相似度），這是 ALFWorld 論文常見的做法。它也會把猜錯的指令換成別的動作，例如本來要拿鬧鐘，結果拿了筆電。
@@ -83,6 +83,64 @@ python eval/closed_loop.py --split valid_seen
 python eval/make_table.py
 ```
 
+### 每一步都看遊戲回應的規劃器
+
+上面那條流程做不完，主要是因為規劃器看不到遊戲。InteractivePlanner 是重新訓練的 SubTaskPlanner，每送一條指令前會先看遊戲，拿到這些資訊：
+
+* 任務；
+* TaskDecomposer 拆出來的計畫；
+* 房間的描述；
+* 最近 6 條指令和遊戲的回應；
+* 遊戲當下接受的指令。
+
+它會一直玩，直到遊戲判定完成，或已經送了 50 條指令（ALFWorld 常用的上限）。遊戲、任務描述和 TaskDecomposer 都跟上一段相同。
+
+| | 底模，有提示（附範例） | 加 LoRA | 加 LoRA，不給計畫 |
+|---|---:|---:|---:|
+| 做完的任務，`valid_unseen`（134 場） | 15（11.2%） | **97（72.4%）** | 92（68.7%） |
+| 做完的任務，`valid_seen`（140 場） | 12（8.6%） | **108（77.1%）** | 94（67.1%） |
+| 遊戲接受的指令比例（`valid_unseen`／`valid_seen`） | 17.8%／23.2% | 97.7%／97.2% | 98.0%／96.1% |
+
+從這些數字看得出來：
+
+* **差別在看不看得到遊戲。**
+  * 同一個 TaskDecomposer，`valid_unseen` 做完的比例從 9.7%（上一段的流程，換成合法指令）升到 72.4%。
+  * 跟拿到相同輸入的有提示底模比，只有 LoRA 做完的有 84 場，只有底模做完的 2 場（McNemar p < 1e-20）；`valid_seen` 是 96 比 0。
+  * 有提示的底模常回答清單上沒有的指令（只有 18～23% 被接受），所以多數場次都用完 50 條指令。
+* **計畫只在訓練看過的房間有幫助。** 把計畫換成「(none)」，`valid_seen` 從 108 場降到 94 場（p = 0.013）；`valid_unseen` 從 97 場變 92 場（p = 0.47），差距太小、分不出來。
+* **對照一下**：同樣這 134 場 `valid_unseen`，[ReAct 論文](https://arxiv.org/abs/2210.03629)列出 ReAct 用 PaLM-540B（6 種提示詞取最好）是 71%，BUTLER（8 次取最好）是 37%。這不是條件相同的比較：
+  * InteractivePlanner 每一步都看得到遊戲接受的指令清單，也用專家玩 ALFWorld 的紀錄訓練過。
+  * ReAct 兩樣都沒有：提示詞裡只有兩場範例，指令自己寫。
+  * 所以這些數字不能說明這個 8B 權重比 ReAct 好。
+* **存檔點在正式評估前就選好了。** 訓練每 440 步存一次，每個存檔點先在 50 場從訓練資料留下來的 train 遊戲上玩：做完 46%、46%、64%、62%。選最好的（第 1320 步），再在兩份評估資料上各跑一次。
+* **沒做完的場次都用完了 50 條指令。** 比較難的任務類型做完得比較少：`pick_two_obj_and_place` 在 `valid_unseen` 是 64.7%、`valid_seen` 是 66.7%。各任務類型的數字在 [`eval/RESULTS.md`](eval/RESULTS.md)。
+
+怎麼訓練的：
+
+* **資料**：讓 ALFWorld 手寫的專家程式玩 train 的遊戲，只留它做完的場次。
+  * 跟 SubTaskPlanner 資料用的 PDDL 規劃器不同，這個專家不知道東西在哪，會一個一個地方走過去、打開容器找。
+  * 一共玩了 1566 場：隨機 1000 場，加上所有「拿兩個東西」的任務，再扣掉 50 場 dev。做完 917 場，整理出 14,076 筆，每條指令一筆。
+  * 「拿兩個東西」的任務專家只做完 801 場裡的 185 場，所以這類資料比較少。
+  * 每場的任務描述和計畫，從該場的人工標註裡隨機挑一份。評估時的計畫則改由 TaskDecomposer 產生。
+  * `look` 留在最近的指令裡，但不當成要回答的指令；`help` 拿掉。
+  * 程式：[`interactive/build_data.py`](interactive/build_data.py)。資料：[yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps](https://huggingface.co/datasets/yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps)。
+* **訓練**：
+  * 用 `main.py` 加 `--completion_only_loss`（loss 只算指令的部分），訓練一輪（1760 步，每步 8 筆），LoRA 設定跟另外三個一樣。
+  * 在一張 NVIDIA RTX PRO 6000 Blackwell（x86）上跑了 30 分鐘，指令在 `training_script.txt`。
+* **底模，有提示**：同樣的輸入，用模型自己的對話模板，系統提示說明遊戲、要求從清單抄一條指令回答，再附 2 個訓練資料範例；計畫由有提示的 TaskDecomposer 產生。
+* 全部用貪婪解碼。
+
+重跑的方法（跟上一段一樣要裝 `alfworld` 和它的資料）：
+
+```bash
+python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
+# 用 training_script.txt 裡 InteractivePlanner 的指令訓練，再挑存檔點：
+python interactive/evaluate.py --dev --variants lora --adapter <存檔點資料夾>
+python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+python interactive/evaluate.py --split valid_seen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+python eval/make_table.py
+```
+
 ## 模型
 
 | Agent | 輸入 → 輸出 | Hugging Face |
@@ -90,8 +148,9 @@ python eval/make_table.py
 | TaskDecomposer | 一件家事 → 一串步驟描述 | [Llama-3.1-8B-ALFWorld-TaskDecomposer-LoRA](https://huggingface.co/yu-ken0207/Llama-3.1-8B-ALFWorld-TaskDecomposer-LoRA) |
 | SubTaskPlanner | 一句步驟描述 → 一條 ALFWorld 指令，例如 `take soapbottle 4 from countertop 1` | [Llama-3.1-8B-ALFWorld-SubTaskPlanner-LoRA](https://huggingface.co/yu-ken0207/Llama-3.1-8B-ALFWorld-SubTaskPlanner-LoRA) |
 | TaskActionClassifier | 一句步驟描述 → 8 種動作之一，例如 `PickupObject` | [Llama-3.1-8B-ALFWorld-TaskActionClassifier-LoRA](https://huggingface.co/yu-ken0207/Llama-3.1-8B-ALFWorld-TaskActionClassifier-LoRA) |
+| InteractivePlanner | 任務、計畫、房間、最近的指令和遊戲回應、可用的指令 → 下一條指令 | [Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA](https://huggingface.co/yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA) |
 
-三個都是 [unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit](https://huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit) 的 LoRA 權重（r=16，加在 q/k/v/o）。每個只訓練 100 步、每步 8 筆，大約只看過 ALFRED `train` 裡的 800 筆。
+四個都是 [unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit](https://huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit) 的 LoRA 權重（r=16，加在 q/k/v/o）。前三個只訓練 100 步、每步 8 筆，大約只看過 ALFRED `train` 裡的 800 筆。InteractivePlanner 把 14,076 筆訓練一輪（1760 步），見[每一步都看遊戲回應的規劃器](#每一步都看遊戲回應的規劃器)；它的輸入格式由 [`interactive/build_data.py`](interactive/build_data.py) 的 `format_input` 產生，指令在 `training_script.txt`。
 
 ## 使用權重
 
@@ -175,7 +234,13 @@ python main.py \
   --task_name "translation_task"
 ```
 
-三個 Agent 是用 `training_script.txt` 裡的指令訓練的。
+四個 Agent 是用 `training_script.txt` 裡的指令訓練的。其他選項：
+
+* `--dataset_name` 也可以給本機的 `.jsonl` 檔。
+* `--max_steps` 設定訓練步數（預設 100，每步 8 筆）。
+* `--save_steps N` 每 N 步另存一個存檔點到 `<local_path>/checkpoints`。
+* `--completion_only_loss` 只對回答的部分算 loss。
+* 沒給 `--hub_path` 就只存在本機；`--token` 預設用 `hf auth login` 存的那個。
 
 ### 推送到 Hugging Face Hub
 
@@ -194,9 +259,10 @@ llama.save_model(local_path="outputs", hub_path="your-hf-username/test-model", t
 * **`environment.yml`**：Conda 環境設定檔
 * **`requirements.txt`**：pip 套件清單
 * **`inference_test_TextStreamer.py`**、**`inference_test_apply_chat_template.py`**：測試推論的程式（兩種提示寫法）
-* **`training_script.txt`**：三個 Agent 的訓練指令與資料範例。
+* **`training_script.txt`**：四個 Agent 的訓練指令與資料範例。
 * **`data_process/`**：從 ALFWorld 資料整理出訓練資料的程式，以及整理好的 jsonl。
 * **`eval/`**：在 ALFWorld 驗證集上的評估（程式、資料、每筆預測、結果）。
+* **`interactive/`**：InteractivePlanner 的訓練資料產生程式（`build_data.py`）和遊戲評估（`evaluate.py`）。
 * **`docs/`**：結果圖，由 `eval/make_chart.py` 產生（要裝 matplotlib）。
 
 ## 實測環境
@@ -206,7 +272,7 @@ llama.save_model(local_path="outputs", hub_path="your-hf-username/test-model", t
 * 照 `main.py` 的流程訓練 30 步，loss 從 3.47 降到 0.37；訓練出的權重載入後能輸出正確的動作類別。
 * 三個權重還放在這個 repo 時，兩支 `inference_test_*.py` 載入推論正常。Hugging Face 上的檔案跟當時相同（SHA-256 一樣）。
 
-x86 電腦照同樣步驟、把 torch 換成自己 CUDA 版本的安裝指令即可，但沒有實機測過；GitHub 自動檢查會確認套件版本在 x86、Python 3.11 和 3.12 都裝得起來（版本不衝突）。
+x86 電腦照同樣步驟、把 torch 換成自己 CUDA 版本的安裝指令即可。2026 年 12 月照這些步驟在 x86 Linux、NVIDIA RTX PRO 6000 Blackwell（CUDA 13 驅動、torch 2.14.1 cu130、Python 3.12）上裝好，並訓練了 InteractivePlanner。GitHub 自動檢查也會確認套件版本在 x86、Python 3.11 和 3.12 都裝得起來（版本不衝突）。
 
 已知還剩的漏洞：unsloth 目前只支援 datasets 5.0 以前的版本，datasets 4.8.5 與它限定版本的 fsspec 各有一個已知漏洞，分別出在「資料夾型資料集」與「Kerchunk 參考檔」，這個專案都沒有用到；等 unsloth 支援 datasets 5 再升級。
 
@@ -219,6 +285,6 @@ x86 電腦照同樣步驟、把 torch 換成自己 CUDA 版本的安裝指令即
 - 程式碼：Apache-2.0，見 [LICENSE](LICENSE)。
 - `data_process/alfworld/` 是 [ALFWorld](https://github.com/alfworld/alfworld) 的程式（MIT License，Copyright (c) 2020 Mohit Shridhar and others），授權見 [data_process/alfworld/LICENSE](data_process/alfworld/LICENSE)。
 - 放在 Hugging Face 的 LoRA 權重：由 Meta Llama 3.1 衍生，依 [Llama 3.1 Community License](LICENSE-LLAMA-3.1) 散布，使用時要遵守 [Acceptable Use Policy](USE_POLICY-LLAMA-3.1.md)，另見 [NOTICE](NOTICE)。
-- `eval/data/` 和 `eval/results/` 的預測裡有 ALFRED／ALFWorld 的文字（MIT License）。
+- `eval/data/` 和 `eval/results/` 的預測裡有 ALFRED／ALFWorld 的文字（MIT License），放在 Hugging Face 的 InteractivePlanner 訓練資料也是。
 
 Llama 3.1 is licensed under the Llama 3.1 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.

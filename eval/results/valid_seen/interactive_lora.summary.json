@@ -1,0 +1,41 @@
+{
+  "split": "valid_seen",
+  "variant": "lora",
+  "n": 140,
+  "success": 0.7714285714285715,
+  "admissible_rate": 0.9721652505127454,
+  "mean_commands": 24.37857142857143,
+  "mean_commands_when_won": 16.787037037037038,
+  "by_task_type": {
+    "look_at_obj_in_light": {
+      "n": 13,
+      "success": 0.9230769230769231
+    },
+    "pick_and_place_simple": {
+      "n": 35,
+      "success": 0.8285714285714286
+    },
+    "pick_clean_then_place_in_recep": {
+      "n": 27,
+      "success": 0.7037037037037037
+    },
+    "pick_cool_then_place_in_recep": {
+      "n": 25,
+      "success": 0.8
+    },
+    "pick_heat_then_place_in_recep": {
+      "n": 16,
+      "success": 0.75
+    },
+    "pick_two_obj_and_place": {
+      "n": 24,
+      "success": 0.6666666666666666
+    }
+  },
+  "base_model": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
+  "adapters": [
+    "yu-ken0207/Llama-3.1-8B-ALFWorld-TaskDecomposer-LoRA",
+    "yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA"
+  ],
+  "seconds": 838.2
+}

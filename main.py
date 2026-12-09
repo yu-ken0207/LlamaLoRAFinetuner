@@ -45,14 +45,31 @@ def main():
     parser.add_argument(
         "--hub_path", 
         type=str, 
-        default="yu-ken0207/test", 
-        help="Hugging Face Hub repository path (default: yu-ken0207/test)"
+        default=None, 
+        help="Hugging Face Hub repository to push to; without it the model is only saved locally"
     )
     parser.add_argument(
         "--token", 
         type=str, 
-        default="your_hf_token", 
-        help="Hugging Face authentication token"
+        default=None, 
+        help="Hugging Face token (default: the one saved by `hf auth login`)"
+    )
+    parser.add_argument(
+        "--max_steps", 
+        type=int, 
+        default=100, 
+        help="Training steps; batch size is 8 (default: 100, as the three published adapters)"
+    )
+    parser.add_argument(
+        "--save_steps", 
+        type=int, 
+        default=0, 
+        help="Also save a checkpoint every N steps under <local_path>/checkpoints (default: 0, off)"
+    )
+    parser.add_argument(
+        "--completion_only_loss", 
+        action="store_true", 
+        help="Compute the loss on the response only, not on the instruction and input"
     )
     parser.add_argument(
         "--task_name", 
@@ -84,12 +101,11 @@ def main():
     }
     llama.apply_lora(lora_config)
 
-    # Load dataset
+    # Load dataset (a Hub dataset name or a local .jsonl file)
     dataset_loader = DatasetLoader(dataset_name)
     dataset = dataset_loader.load_dataset()
 
-    def formatting_func(examples):
-        alpaca_prompt = f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request.
+    alpaca_prompt = f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request.
         
         ### Instruction:
         {instruction}
@@ -99,21 +115,37 @@ def main():
         
         ### Response:
         {{}}"""
-        eos_token = llama.tokenizer.eos_token
+    eos_token = llama.tokenizer.eos_token
+
+    def formatting_func(examples):
         texts = [
             alpaca_prompt.format(inp, out) + eos_token
             for inp, out in zip(examples[input_key], examples[output_key])
         ]
         return {"text": texts}
 
-    dataset = dataset_loader.format_dataset(formatting_func)
+    def prompt_completion_func(examples):
+        # Same text as formatting_func, split so the loss covers only the response. The prompt
+        # ends with 7 of the 8 spaces: "\n" + 8 spaces + answer tokenizes as "\n", 7 spaces,
+        # " answer", so the prompt's tokens are a prefix of the full text's tokens.
+        prompts = [alpaca_prompt.format(inp, "")[:-1] for inp in examples[input_key]]
+        completions = [" " + out + eos_token for out in examples[output_key]]
+        return {"prompt": prompts, "completion": completions}
+
+    if args.completion_only_loss:
+        dataset = dataset_loader.format_dataset(prompt_completion_func)
+        dataset = dataset.remove_columns([c for c in dataset.column_names if c not in ("prompt", "completion")])
+    else:
+        dataset = dataset_loader.format_dataset(formatting_func)
 
     # 印出資料集中的一筆範例
     print("Example from dataset:")
     print(dataset[0])  # 假設 dataset 支援索引訪問，列印第一筆資料
 
     # Train model
-    train_model(llama.model, llama.tokenizer, dataset, llama.max_seq_length)
+    train_model(llama.model, llama.tokenizer, dataset, llama.max_seq_length,
+                max_steps=args.max_steps, save_steps=args.save_steps,
+                output_dir=f"{local_path}/checkpoints")
 
     # Save trained model
     llama.save_model(local_path, hub_path, token, task_name=task_name)

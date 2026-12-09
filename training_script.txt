@@ -7,6 +7,10 @@ python main.py --dataset_name "yu-ken0207/output_high_descs_with_high_descs" --i
 
 python main.py --dataset_name "yu-ken0207/output_high_descs_with_policy_commands" --instruction "你是一個室內導航助手。請根據子任務描述（subTask_descs），決定下一步需要執行的動作（action）" --input_key "subTask_descs" --output_key "action" --local_path "outputs_SubTaskPlannerAgent" --hub_path "yu-ken0207/SubTaskPlannerAgent" --token "your_hf_token" --task_name "SubTaskPlanner"
 
+InteractivePlanner（2026 年 12 月，每一步都看遊戲回應的規劃器；資料由 interactive/build_data.py 產生，也放在 Hugging Face 資料集 yu-ken0207/ALFWorld-InteractivePlanner-ExpertSteps；挑出的存檔點是 checkpoint-1320，上傳為 yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA）：
+
+python main.py --dataset_name ~/data/alfworld-interactive/interactive_planner.jsonl --instruction "你是居家機器人的執行助手。請根據任務、計畫、房間、最近的指令和遊戲回應，從可用的指令中選出下一條要執行的指令（action）" --input_key "input" --output_key "action" --local_path "outputs_InteractivePlanner" --task_name "InteractivePlanner" --max_steps 1760 --save_steps 440 --completion_only_loss
+
 
 訓練後模型儲存位置：
 yu-ken0207/TaskActionClassifierAgent

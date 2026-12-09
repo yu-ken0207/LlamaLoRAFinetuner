@@ -1,3 +1,5 @@
+import os
+
 from datasets import load_dataset
 
 class DatasetLoader:
@@ -7,7 +9,10 @@ class DatasetLoader:
         self.dataset = None
 
     def load_dataset(self):
-        self.dataset = load_dataset(self.dataset_name, split=self.split)
+        if os.path.isfile(self.dataset_name):
+            self.dataset = load_dataset("json", data_files=self.dataset_name, split=self.split)
+        else:
+            self.dataset = load_dataset(self.dataset_name, split=self.split)
         return self.dataset
 
     def format_dataset(self, formatting_func, batched=True):

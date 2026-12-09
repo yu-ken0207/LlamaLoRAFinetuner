@@ -47,6 +47,9 @@ class LlamaModel:
         self.model.save_pretrained(save_path)
         self.tokenizer.save_pretrained(save_path)
 
-        # 推送到 Hugging Face Hub
-        self.model.push_to_hub(hub_path, token=token)
-        self.tokenizer.push_to_hub(hub_path, token=token)
+        print(f"Saved to {save_path}")
+
+        # 推送到 Hugging Face Hub（有給 hub_path 才推）
+        if hub_path:
+            self.model.push_to_hub(hub_path, token=token)
+            self.tokenizer.push_to_hub(hub_path, token=token)
