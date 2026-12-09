@@ -8,6 +8,10 @@ the task done or 50 commands have been sent (ALFWorld's usual limit).
 Variants (greedy decoding):
 - lora: plan from the TaskDecomposer adapter, commands from the interactive planner adapter;
 - lora_noplan: the same planner with "(none)" as the plan, to see whether the plan matters;
+- lora_nolist: the same planner without the "Commands you can use" line, so it has to write
+  each command itself (as ReAct-style agents do); commands are sent as written;
+- lora_nolist_mapped: as lora_nolist, but a command the game doesn't accept is replaced with the
+  most similar accepted one (difflib), as in eval/closed_loop.py;
 - prompted: the base model without adapters for both steps, with its chat template, the answer
   rules and two worked examples from the training data (the plan comes from the prompted
   decomposer in eval/prompted.py).
@@ -35,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "eval"))
 from build_data import MAX_STEPS, format_input, split_first_obs  # noqa: E402
-from closed_loop import load_games  # noqa: E402
+from closed_loop import closest, load_games  # noqa: E402
 from prompted import prompted_prompts  # noqa: E402
 from run_eval import (BASE_MODEL, TASKS, clean_label, first_line, generate, inference_prompt,  # noqa: E402
                       parse_steps, training_template)
@@ -97,7 +101,8 @@ def play_chunk(model, tok, games, plans, variant, examples, batch_size):
             s, g = states[i], games[i]
             adm = [a for a in s["info"]["admissible_commands"][0] if a != "help"]
             s["admissible"] = adm
-            inputs.append(format_input(g["task_desc"], s["plan"] or ["(none)"], s["room"], s["history"], adm))
+            shown = None if variant.startswith("lora_nolist") else adm
+            inputs.append(format_input(g["task_desc"], s["plan"] or ["(none)"], s["room"], s["history"], shown))
         if variant == "prompted":
             shots = []
             for ex in examples:
@@ -114,10 +119,11 @@ def play_chunk(model, tok, games, plans, variant, examples, batch_size):
             s = states[i]
             cmd = clean_label(first_line(out)).lower()
             ok = cmd in s["admissible"]
-            obs, _, done, info = envs[i].step([cmd])
+            sent = closest(cmd, s["admissible"]) if variant == "lora_nolist_mapped" and not ok else cmd
+            obs, _, done, info = envs[i].step([sent])
             reply = obs[0].strip()
-            s["history"].append((cmd, reply))
-            s["trace"].append({"command": cmd, "admissible": ok, "obs": reply})
+            s["history"].append((sent, reply))
+            s["trace"].append({"command": cmd, "sent": sent, "admissible": ok, "obs": reply})
             s["info"] = info
             s["won"] = bool(info["won"][0])
             s["done"] = s["won"] or bool(done[0])

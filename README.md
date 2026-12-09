@@ -2,9 +2,9 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-[![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
+[![Checks](https://github.com/yu-ken0207/llama-lora-finetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/llama-lora-finetuner/actions/workflows/check.yml)
 
-LoRA fine-tuning of Llama 3.1 8B Instruct for household robot tasks in ALFWorld, a text game built on the ALFRED dataset. The main result: **InteractivePlanner**, an 8B LoRA adapter that reads the game's replies before every command, finishes **72.4%** of the tasks in rooms never seen in training, against 11.2% for the same base model given a prompt and worked examples. Training a 7–8B Llama on ALFWorld expert games is an established approach ([related work](#related-work)); this repo is a small, reproducible version: one LoRA adapter, 30 minutes of training on one GPU, and every game's commands published. It also has three earlier one-step agents (breaking a task into steps, turning a step into a command, classifying a step's action), each trained on about 800 examples.
+LoRA fine-tuning of Llama 3.1 8B Instruct for household robot tasks in ALFWorld, a text game built on the ALFRED dataset. The main result: **InteractivePlanner**, an 8B LoRA adapter that reads the game's replies before every command and picks one from the commands the game accepts, finishes **72.4%** of the tasks in rooms never seen in training, against 11.2% for the same base model given a prompt and worked examples. Without that list of commands it finishes none ([details](#a-planner-that-reads-the-game)). Training a 7–8B Llama on ALFWorld expert games is an established approach ([related work](#related-work)); this repo is a small, reproducible version: one LoRA adapter, 30 minutes of training on one GPU, and every game's commands published. It also has three earlier one-step agents (breaking a task into steps, turning a step into a command, classifying a step's action), each trained on about 800 examples.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/game-dark.png">
@@ -44,6 +44,17 @@ What these numbers show:
   * Against the prompted base model, which gets the same input, LoRA alone finished 84 games and the base alone 2 (McNemar p < 1e-20); on `valid_seen` it is 96 against 0.
   * The prompted base often answers with a command that isn't on the list (only 18–23% are accepted), so most of its games run to the 50-command limit.
 * **The plan helps only in rooms seen in training.** With "(none)" in place of the plan, `valid_seen` drops from 108 to 94 games (p = 0.013). On `valid_unseen` it goes from 97 to 92 (p = 0.47), too close to tell apart.
+* **It depends on the command list.** Without the "Commands you can use" line, the same adapter has to write each command itself:
+
+  | Without the command list | `valid_unseen` | `valid_seen` |
+  |---|---:|---:|
+  | Tasks finished, commands sent as written | 0 (0%) | 0 (0%) |
+  | Tasks finished, an unaccepted command replaced with the closest accepted one | 30 (22.4%) | 43 (30.7%) |
+  | Commands the game accepted as written (as written / replaced) | 4.5% / 80.9% | 0.8% / 80.3% |
+
+  * As written, the commands are almost never in the game's format: "go to the shelf 1", or just "1".
+  * With replacement, the replaced commands show up in the recent history, so the model soon copies the right format (80% accepted). It still finishes far fewer games than with the list (paired: 69 games only with the list, 2 and 4 only without; McNemar p < 1e-15).
+  * The replacement is a plain text match ([`closest()`](eval/closed_loop.py)). It handles "go to" well but not commands with two objects: "take the bowl 1" can turn into "go to shelf 1". No `pick_clean_then_place_in_recep` game was finished this way.
 * **Published results on the same games** use different setups; see [Related work](#related-work).
 * **The checkpoint was chosen before the evaluation runs.** Training saved a checkpoint every 440 steps. Each was played on 50 train games set aside from the training data: 46%, 46%, 64% and 62% finished. The best one (step 1320) was then run once on the two splits.
 * **Every unfinished game used up all 50 commands.** The harder task types finish less often: `pick_two_obj_and_place` reaches 64.7% on `valid_unseen` and 66.7% on `valid_seen`. Per-task-type numbers are in [`eval/RESULTS.md`](eval/RESULTS.md).
@@ -71,6 +82,8 @@ python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
 python interactive/evaluate.py --dev --variants lora --adapter <checkpoint folder>
 python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
 python interactive/evaluate.py --split valid_seen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+# without the command list (both splits):
+python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA --variants lora_nolist,lora_nolist_mapped
 python eval/make_table.py
 ```
 
@@ -85,6 +98,7 @@ All numbers below are on the same 134 `valid_unseen` games.
 * **These are not like-for-like comparisons.**
   * ETO and ReAct write each action themselves after a short reasoning step ("Thought: … Action: …"). ETO's prompt describes the 9 command forms, and an invalid action only gets the reply "Nothing happened".
   * InteractivePlanner copies one command from the list the game gives at each turn. That is easier, so the same 72.4% as ETO doesn't mean the same ability.
+  * Without the list, this adapter finishes 0% (22.4% with replacement), well below ETO's 67.2% for plain fine-tuning. The model was never trained to write commands without the list.
 * **What this repo adds** is small and practical:
   * a LoRA adapter that trains in 30 minutes on one GPU;
   * a prompted baseline that gets the same input;
@@ -225,8 +239,8 @@ The instructions are in Chinese because the agents were trained with Chinese ins
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
-   cd LlamaLoRAFinetuner
+   git clone https://github.com/yu-ken0207/llama-lora-finetuner.git
+   cd llama-lora-finetuner
    ```
 2. Create the environment:
    ```bash

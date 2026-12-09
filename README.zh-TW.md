@@ -2,9 +2,9 @@
 
 [English](README.md) | **繁體中文**
 
-[![Checks](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/LlamaLoRAFinetuner/actions/workflows/check.yml)
+[![Checks](https://github.com/yu-ken0207/llama-lora-finetuner/actions/workflows/check.yml/badge.svg)](https://github.com/yu-ken0207/llama-lora-finetuner/actions/workflows/check.yml)
 
-用 LoRA 微調 Llama 3.1 8B Instruct，做居家機器人任務（ALFWorld，建立在 ALFRED 資料集上的文字遊戲）。主要結果：**InteractivePlanner** 是一個 8B 的 LoRA 權重，每送一條指令前先看遊戲的回應，在訓練沒看過的房間做完 **72.4%** 的任務；同一個底模給了提示和範例只有 11.2%。用 ALFWorld 專家的遊戲紀錄訓練 7～8B 的 Llama，已經有人做過（見[跟同類研究比較](#跟同類研究比較)）；這個 repo 是可以重現的小規模版本：一個 LoRA 權重、一張顯示卡訓練 30 分鐘，每場遊戲的指令都公開。另外還有三個較早的單步 Agent（把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作），每個只看過約 800 筆訓練資料。
+用 LoRA 微調 Llama 3.1 8B Instruct，做居家機器人任務（ALFWorld，建立在 ALFRED 資料集上的文字遊戲）。主要結果：**InteractivePlanner** 是一個 8B 的 LoRA 權重，每送一條指令前先看遊戲的回應，再從遊戲接受的指令裡挑一條，在訓練沒看過的房間做完 **72.4%** 的任務；同一個底模給了提示和範例只有 11.2%。沒有那份指令清單就一場都做不完（見[說明](#每一步都看遊戲回應的規劃器)）。用 ALFWorld 專家的遊戲紀錄訓練 7～8B 的 Llama，已經有人做過（見[跟同類研究比較](#跟同類研究比較)）；這個 repo 是可以重現的小規模版本：一個 LoRA 權重、一張顯示卡訓練 30 分鐘，每場遊戲的指令都公開。另外還有三個較早的單步 Agent（把任務拆成步驟、把步驟轉成指令、判斷步驟屬於哪種動作），每個只看過約 800 筆訓練資料。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/game-dark.png">
@@ -44,6 +44,17 @@
   * 跟拿到相同輸入的有提示底模比，只有 LoRA 做完的有 84 場，只有底模做完的 2 場（McNemar p < 1e-20）；`valid_seen` 是 96 比 0。
   * 有提示的底模常回答清單上沒有的指令（只有 18～23% 被接受），所以多數場次都用完 50 條指令。
 * **計畫只在訓練看過的房間有幫助。** 把計畫換成「(none)」，`valid_seen` 從 108 場降到 94 場（p = 0.013）；`valid_unseen` 從 97 場變 92 場（p = 0.47），差距太小、分不出來。
+* **很依賴指令清單。** 拿掉「Commands you can use」那一行，同一份權重就得自己寫指令：
+
+  | 沒有指令清單 | `valid_unseen` | `valid_seen` |
+  |---|---:|---:|
+  | 做完的任務，指令照原樣送 | 0（0%） | 0（0%） |
+  | 做完的任務，不被接受的指令換成最接近的合法指令 | 30（22.4%） | 43（30.7%） |
+  | 遊戲直接接受的指令比例（照原樣／換指令） | 4.5%／80.9% | 0.8%／80.3% |
+
+  * 照原樣送時，指令幾乎都不合遊戲格式，例如「go to the shelf 1」，或只寫「1」。
+  * 換指令時，換過的指令會出現在最近的指令裡，模型很快就照著正確格式寫（八成被接受）。但做完的場次還是比有清單少很多（配對比較：只有清單版做完的 69 場，只有沒清單版做完的 2 場和 4 場；McNemar p < 1e-15）。
+  * 換指令用的是單純的文字比對（[`closest()`](eval/closed_loop.py)）。「go to」換得準，有兩個物件的指令就容易換錯：「take the bowl 1」可能變成「go to shelf 1」。這樣跑下來，`pick_clean_then_place_in_recep` 一場都沒做完。
 * **同樣這些遊戲上已發表的結果**條件都不同，見[跟同類研究比較](#跟同類研究比較)。
 * **存檔點在正式評估前就選好了。** 訓練每 440 步存一次，每個存檔點先在 50 場從訓練資料留下來的 train 遊戲上玩：做完 46%、46%、64%、62%。選最好的（第 1320 步），再在兩份評估資料上各跑一次。
 * **沒做完的場次都用完了 50 條指令。** 比較難的任務類型做完得比較少：`pick_two_obj_and_place` 在 `valid_unseen` 是 64.7%、`valid_seen` 是 66.7%。各任務類型的數字在 [`eval/RESULTS.md`](eval/RESULTS.md)。
@@ -71,6 +82,8 @@ python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
 python interactive/evaluate.py --dev --variants lora --adapter <存檔點資料夾>
 python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
 python interactive/evaluate.py --split valid_seen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA
+# 沒有指令清單（兩份資料都要跑）：
+python interactive/evaluate.py --split valid_unseen --adapter yu-ken0207/Llama-3.1-8B-ALFWorld-InteractivePlanner-LoRA --variants lora_nolist,lora_nolist_mapped
 python eval/make_table.py
 ```
 
@@ -85,6 +98,7 @@ python eval/make_table.py
 * **這些都不是條件相同的比較。**
   * ETO 和 ReAct 每一步都先寫一段想法再自己寫指令（「Thought: … Action: …」）。ETO 的提示詞列出 9 種指令格式，指令不合法時遊戲只回「Nothing happened」。
   * InteractivePlanner 每一步從遊戲給的清單裡抄一條。這比較容易，所以跟 ETO 一樣是 72.4%，不代表能力一樣。
+  * 拿掉清單，這份權重做完 0%（換指令後 22.4%），遠低於 ETO 單純微調的 67.2%。它從沒練過在沒有清單時自己寫指令。
 * **這個 repo 多做的事**很小、偏實用：
   * 一張顯示卡 30 分鐘就訓練得完的 LoRA 權重；
   * 拿到相同輸入的有提示底模基線；
@@ -225,8 +239,8 @@ print(tokenizer.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_token
 
 1. 下載這個 repo：
    ```bash
-   git clone https://github.com/yu-ken0207/LlamaLoRAFinetuner.git
-   cd LlamaLoRAFinetuner
+   git clone https://github.com/yu-ken0207/llama-lora-finetuner.git
+   cd llama-lora-finetuner
    ```
 2. 建立虛擬環境：
    ```bash

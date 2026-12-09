@@ -48,10 +48,12 @@ def list_games(root):
 
 
 def format_input(task, plan, room, history, admissible):
+    """admissible=None leaves out the command list (used by the no-list evaluation)."""
     lines = [f"Task: {task}", "Plan:"] + [f"{i}. {s}" for i, s in enumerate(plan, 1)]
     lines += [f"Room: {room}", "Recent:"]
     lines += [f"> {c}\n{o}" for c, o in history[-HISTORY:]] or ["(none)"]
-    lines += ["Commands you can use: " + ", ".join(admissible)]
+    if admissible is not None:
+        lines += ["Commands you can use: " + ", ".join(admissible)]
     return "\n".join(lines)
 
 
