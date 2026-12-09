@@ -52,3 +52,7 @@ output_high_descs_with_policy_commands 資料集：
     {"subTask_descs": "Put the bottle on the toilet", "action": "put soapbottle 4 in/on toilet 1"}
     {"subTask_descs": "Turn around to the left, and then the right to find the sink.", "action": "go to countertop 1"}
     {"subTask_descs": "Open the bottom cabinet and pick up a bottle of lotion.", "action": "take soapbottle 4 from countertop 1"}
+
+InteractiveWriter（2026 年 12 月，同一批資料拿掉「Commands you can use」那一行，要自己寫指令；資料用 python interactive/build_data.py --no-list 產生）：
+
+python main.py --dataset_name ~/data/alfworld-interactive/interactive_planner_nolist.jsonl --instruction "你是居家機器人的執行助手。請根據任務、計畫、房間、最近的指令和遊戲回應，寫出下一條要執行的指令（action）" --input_key "input" --output_key "action" --local_path "outputs_InteractiveWriter" --task_name "InteractiveWriter" --max_steps 1760 --save_steps 440 --completion_only_loss

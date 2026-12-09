@@ -78,26 +78,27 @@ PUBLISHED = [("ETO, Llama-2-7B (Song et al., 2024)", 0.724), ("ReAct, PaLM-540B 
 
 
 def draw_game(theme):
-    """Game success on valid_unseen: this repo's three set-ups, then published numbers in gray."""
+    """Game success on valid_unseen: this repo's four set-ups, then published numbers in gray."""
     t = THEMES[theme]
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11})
-    ours = [("InteractivePlanner (LoRA), reads the game", load("interactive", "lora")["success"], t["series"][2]),
+    ours = [("InteractivePlanner (LoRA), picks from the list", load("interactive", "lora")["success"], t["series"][2]),
+            ("InteractivePlanner (LoRA), writes its commands", load("interactive", "writer")["success"], t["series"][2]),
             ("Base model, prompted, reads the game", load("interactive", "prompted")["success"], t["series"][1]),
             ("First agents chained, without seeing the game", load("closed_loop", "lora")["success_mapped"],
              t["series"][0])]
     rows = ours + [(n, v, t["published"]) for n, v in PUBLISHED]
-    fig, ax = plt.subplots(figsize=(10, 4.2), dpi=150)
+    fig, ax = plt.subplots(figsize=(10, 4.7), dpi=150)
     fig.patch.set_facecolor(t["bg"])
     ax.set_facecolor(t["bg"])
-    ys = [0, 1, 2, 3.6, 4.6, 5.6, 6.6]
+    ys = [0, 1, 2, 3, 4.6, 5.6, 6.6, 7.6]
     for y, (name, v, c) in zip(ys, rows):
         ax.barh(y, v, height=0.62, color=c, zorder=3)
         ax.text(v + 0.012, y, f"{100 * v:.1f}%", va="center", color=t["text"], fontsize=10.5)
         ax.text(-0.012, y, name, va="center", ha="right", color=t["text"] if c != t["published"] else t["muted"],
                 fontsize=10.5)
-    ax.text(-0.012, 2.95, "Published, different setups (see README)", ha="right",
+    ax.text(-0.012, 3.95, "Published, different setups (see README)", ha="right",
             va="center", color=t["muted"], fontsize=9.5, style="italic")
-    ax.set_ylim(7.2, -0.6)
+    ax.set_ylim(8.2, -0.6)
     ax.set_xlim(0, 1)
     ax.set_yticks([])
     ticks = [0, 0.25, 0.5, 0.75, 1.0]

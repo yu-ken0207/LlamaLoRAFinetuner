@@ -12,6 +12,8 @@ Variants (greedy decoding):
   each command itself (as ReAct-style agents do); commands are sent as written;
 - lora_nolist_mapped: as lora_nolist, but a command the game doesn't accept is replaced with the
   most similar accepted one (difflib), as in eval/closed_loop.py;
+- writer, writer_mapped: an adapter trained without the list (--adapter, data from
+  build_data.py --no-list), played like lora_nolist and lora_nolist_mapped;
 - prompted: the base model without adapters for both steps, with its chat template, the answer
   rules and two worked examples from the training data (the plan comes from the prompted
   decomposer in eval/prompted.py).
@@ -46,6 +48,8 @@ from run_eval import (BASE_MODEL, TASKS, clean_label, first_line, generate, infe
 
 INSTRUCTION = ("你是居家機器人的執行助手。請根據任務、計畫、房間、最近的指令和遊戲回應，"
                "從可用的指令中選出下一條要執行的指令（action）")
+WRITER_INSTRUCTION = ("你是居家機器人的執行助手。請根據任務、計畫、房間、最近的指令和遊戲回應，"
+                      "寫出下一條要執行的指令（action）")
 PROMPTED_SYSTEM = (
     "You control a household robot in a text game (ALFWorld). Each turn you get the task, a plan, "
     "the room, your recent commands with the game's replies, and the commands you can use now.\n"
@@ -91,7 +95,8 @@ def play_chunk(model, tok, games, plans, variant, examples, batch_size):
         states.append({"room": split_first_obs(obs[0]), "history": [], "info": info, "won": False,
                        "done": False, "plan": plan if variant != "lora_noplan" else [],
                        "trace": []})
-    tmpl = training_template(INSTRUCTION)
+    no_list = variant.startswith(("lora_nolist", "writer"))
+    tmpl = training_template(WRITER_INSTRUCTION if variant.startswith("writer") else INSTRUCTION)
     for _ in range(MAX_STEPS):
         active = [i for i, s in enumerate(states) if not s["done"]]
         if not active:
@@ -101,7 +106,7 @@ def play_chunk(model, tok, games, plans, variant, examples, batch_size):
             s, g = states[i], games[i]
             adm = [a for a in s["info"]["admissible_commands"][0] if a != "help"]
             s["admissible"] = adm
-            shown = None if variant.startswith("lora_nolist") else adm
+            shown = None if no_list else adm
             inputs.append(format_input(g["task_desc"], s["plan"] or ["(none)"], s["room"], s["history"], shown))
         if variant == "prompted":
             shots = []
@@ -119,7 +124,7 @@ def play_chunk(model, tok, games, plans, variant, examples, batch_size):
             s = states[i]
             cmd = clean_label(first_line(out)).lower()
             ok = cmd in s["admissible"]
-            sent = closest(cmd, s["admissible"]) if variant == "lora_nolist_mapped" and not ok else cmd
+            sent = closest(cmd, s["admissible"]) if no_list and variant.endswith("_mapped") and not ok else cmd
             obs, _, done, info = envs[i].step([sent])
             reply = obs[0].strip()
             s["history"].append((sent, reply))

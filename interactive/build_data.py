@@ -17,8 +17,12 @@ uses one randomly chosen human annotation (task description + its steps). Games 
     of them and they would otherwise be rare in the data.
 "look" is kept in the history but never used as an answer: it shows nothing new.
 
+--no-list writes interactive_planner_nolist.jsonl from interactive_planner.jsonl in --out: the same
+examples without the "Commands you can use" line, for a planner that writes each command itself.
+
 Usage:
     python interactive/build_data.py --games 1000 --out ~/data/alfworld-interactive
+    python interactive/build_data.py --no-list --out ~/data/alfworld-interactive
 """
 import argparse
 import glob
@@ -98,6 +102,19 @@ def play(path, seed, out_file):
         json.dump(result, f, ensure_ascii=False)
 
 
+def write_no_list(out):
+    src, dst = (os.path.join(out, n) for n in ("interactive_planner.jsonl", "interactive_planner_nolist.jsonl"))
+    n = 0
+    with open(src, encoding="utf-8") as f, open(dst, "w", encoding="utf-8") as g:
+        for line in f:
+            r = json.loads(line)
+            head, last = r["input"].rsplit("\n", 1)
+            assert last.startswith("Commands you can use: ")
+            g.write(json.dumps({**r, "input": head}, ensure_ascii=False) + "\n")
+            n += 1
+    print(dst, n, "examples")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--alfworld-data", default=os.path.expanduser("~/data/alfworld/json_2.1.1"))
@@ -106,7 +123,11 @@ def main():
     ap.add_argument("--dev", type=int, default=50)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--no-list", action="store_true", help="only write the no-list copy of existing data")
     args = ap.parse_args()
+    if args.no_list:
+        write_no_list(args.out)
+        return
 
     games = list_games(args.alfworld_data)
     rng = random.Random(args.seed)

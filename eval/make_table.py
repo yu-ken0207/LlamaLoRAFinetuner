@@ -67,7 +67,8 @@ def closed_loop_lines(split):
 
 INTERACTIVE = [("prompted", "Base, prompted (few-shot)"), ("lora", "With LoRA"),
                ("lora_noplan", "With LoRA, no plan"), ("lora_nolist", "With LoRA, no command list"),
-               ("lora_nolist_mapped", "With LoRA, no list, mapped to closest command")]
+               ("lora_nolist_mapped", "With LoRA, no list, mapped to closest command"),
+               ("writer", "Trained without the list"), ("writer_mapped", "Trained without the list, mapped")]
 
 
 def interactive_lines(split):
@@ -91,7 +92,8 @@ def interactive_lines(split):
                    + " | ".join(pct(r["by_task_type"][tt]["success"]) for r in res) + " |")
     out.append("")
     for a, b in [("prompted", "lora"), ("lora_noplan", "lora"), ("lora_nolist", "lora"),
-                 ("lora_nolist_mapped", "lora")]:
+                 ("lora_nolist_mapped", "lora"), ("writer", "lora"), ("lora_nolist_mapped", "writer"),
+                 ("writer_mapped", "writer")]:
         p, x, y = mcnemar_p(won[a], won[b])
         out.append(f"* {b} vs {a}: {b} only {y}, {a} only {x}, McNemar p = {p:.3g}")
     return out + [""]
